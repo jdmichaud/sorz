@@ -38,6 +38,8 @@ zig build                          # sorz, sorz-agent and sorz-server, in zig-ou
 zig build standalone -Drom=sor.md  # sorz-standalone: the ROM built in, no argument needed
 zig build all                      # also the Windows programs and the browser build
 zig build test
+zig build portmaster -Dtarget=aarch64-linux-gnu -Doptimize=ReleaseFast
+                                   # zig-out/portmaster/sorz.zip, for PortMaster's handhelds
 ```
 
 Do not share `sorz-standalone`: it contains your ROM. Every build step is listed at the top

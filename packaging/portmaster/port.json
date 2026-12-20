@@ -1,0 +1,34 @@
+{
+    "version": 4,
+    "name": "sorz.zip",
+    "items": [
+        "Streets of Rage.sh",
+        "sorz"
+    ],
+    "items_opt": null,
+    "attr": {
+        "title": "Streets of Rage",
+        "porter": [
+            "the sorz authors"
+        ],
+        "desc": "sorz, a modern port of Streets of Rage (Mega Drive, 1991): the original's game, with up to four players, CPU partners and network play. It contains no part of the game: it reads your own ROM.",
+        "desc_md": null,
+        "inst": "Copy your own ROM of Streets of Rage (the 1991 cartridge, 512 KiB) into ports/sorz/gamedata.",
+        "inst_md": null,
+        "genres": [
+            "action"
+        ],
+        "image": {
+            "screenshot": null,
+            "covers": [],
+            "thumbnail": null,
+            "video": null
+        },
+        "rtr": false,
+        "exp": false,
+        "runtime": [],
+        "reqs": [],
+        "arch": [],
+        "min_glibc": ""
+    }
+}

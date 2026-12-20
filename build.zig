@@ -7,7 +7,9 @@
 //!   sorz-server      the relay of network play between two browsers (server mode), links nothing
 //!   web/             the browser build: sorz.wasm, index.html, sorz.js
 //! Steps: `zig build` installs the three binaries; `agent`, `sdl` and `server` install one;
-//! `standalone` installs sorz-standalone, with the ROM `-Drom=ROM` built in; `web`
+//! `standalone` installs sorz-standalone, with the ROM `-Drom=ROM` built in; `portmaster`, with
+//! a named Linux target such as `-Dtarget=aarch64-linux-gnu`, writes the PortMaster package
+//! <prefix>/portmaster/sorz.zip (packaging/portmaster); `web`
 //! installs the browser build and checks its module's imports; `web-check` checks the page's
 //! helper functions against compiler-rt (it needs Node.js); `test` runs the unit tests of every
 //! module and the engine's rule against the console's terms (tools/engine_terms.zig); `smoke`
@@ -750,6 +752,21 @@ pub fn build(b: *std.Build) void {
     const terms_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("tools/engine_terms.zig"), .target = target, .optimize = optimize }) });
     test_step.dependOn(&b.addRunArtifact(terms_tests).step);
 
+    // `portmaster`: the SDL host packaged for PortMaster, the launcher of games on Linux handhelds
+    // (packaging/portmaster, tools/portmaster.zig). The program is stripped: the zip goes to the
+    // handheld whole.
+    var portmaster_main = sdl_main;
+    portmaster_main.strip = true;
+    const portmaster_exe = b.addExecutable(.{ .name = "sorz", .root_module = b.createModule(portmaster_main) });
+    portmaster_exe.root_module.addImport("web_page", web_page);
+    portmaster_exe.root_module.addImport("built_in", builtIn(b, null));
+    addPortmaster(b, .{
+        .target = target,
+        .sdl_exe = portmaster_exe,
+        .sdl_license = sdl_pkg.builder.dependency("sdl", .{}).path("LICENSE.txt"),
+        .test_step = test_step,
+    });
+
     // The agent host for a few frames, its keys moving a marker of the test pattern; then the
     // settings record read at the start, and damaged records (tools/check_settings.sh). It needs
     // no game files and no display.
@@ -962,6 +979,65 @@ fn soundCheck(b: *std.Build, target: std.Build.ResolvedTarget, fast: std.builtin
     run.addArg(rom);
     run.has_side_effects = true;
     return run;
+}
+
+/// What the `portmaster` step packages, and the step that its tool's tests join.
+const Portmaster = struct {
+    target: std.Build.ResolvedTarget,
+    sdl_exe: *std.Build.Step.Compile,
+    /// SDL's license, from its source package: SDL is built into the program.
+    sdl_license: std.Build.LazyPath,
+    test_step: *std.Build.Step,
+};
+
+/// The `portmaster` step: the SDL host packaged for PortMaster as a zip that PortMaster installs
+/// from its `autoinstall` folder, into <prefix>/portmaster (`tools/portmaster.zig`). The zip holds
+/// the files of packaging/portmaster, the program and the licenses of sorz and of what is built
+/// into it. The port's description names the program's processor family and the oldest glibc that
+/// it needs, so the target must be a named Linux target with glibc, such as aarch64-linux-gnu.
+/// The launcher's name and the port's folder are those that port.json lists.
+fn addPortmaster(b: *std.Build, p: Portmaster) void {
+    const target = p.target;
+    const module = b.createModule(.{
+        .root_source_file = b.path("tools/portmaster.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    });
+    p.test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
+
+    const step = b.step("portmaster", "Build the PortMaster package of the SDL host into <prefix>/portmaster (a named Linux target)");
+    const arch: ?[]const u8 = switch (target.result.cpu.arch) {
+        .aarch64 => "aarch64",
+        .x86_64 => "x86_64",
+        else => null,
+    };
+    if (target.query.isNative() or arch == null or target.result.os.tag != .linux or !target.result.isGnuLibC()) {
+        step.dependOn(&b.addFail("portmaster: name a Linux target with glibc, such as -Dtarget=aarch64-linux-gnu").step);
+        return;
+    }
+    const glibc = target.result.os.version_range.linux.glibc;
+    const pack = b.addRunArtifact(b.addExecutable(.{ .name = "portmaster", .root_module = module }));
+    const zip = pack.addOutputFileArg("sorz.zip");
+    pack.addArgs(&.{ arch.?, b.fmt("{d}.{d}", .{ glibc.major, glibc.minor }) });
+    const dir = "packaging/portmaster/";
+    pack.addArgs(&.{ "program", "Streets of Rage.sh" });
+    pack.addFileArg(b.path(dir ++ "launch.sh"));
+    pack.addArgs(&.{ "program", "sorz/sorz" });
+    pack.addArtifactArg(p.sdl_exe);
+    for ([_][3][]const u8{
+        .{ "port-json", "sorz/port.json", dir ++ "port.json" },
+        .{ "file", "sorz/README.md", dir ++ "README.md" },
+        .{ "file", "sorz/gameinfo.xml", dir ++ "gameinfo.xml" },
+        .{ "file", "sorz/gamedata/README.txt", dir ++ "gamedata.txt" },
+        .{ "file", "sorz/licenses/sorz.txt", "LICENSE" },
+        .{ "file", "sorz/licenses/ymfm.txt", dir ++ "licenses/ymfm.txt" },
+    }) |entry| {
+        pack.addArgs(&.{ entry[0], entry[1] });
+        pack.addFileArg(b.path(entry[2]));
+    }
+    pack.addArgs(&.{ "file", "sorz/licenses/SDL.txt" });
+    pack.addFileArg(p.sdl_license);
+    step.dependOn(&b.addInstallFileWithDir(zip, .{ .custom = "portmaster" }, "sorz.zip").step);
 }
 
 /// The module `built_in` of the SDL host: the ROM it plays without a game path, a copy of the

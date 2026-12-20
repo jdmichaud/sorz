@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+  <game>
+    <path>./Streets of Rage.sh</path>
+    <name>Streets of Rage</name>
+    <desc>sorz, a modern port of Streets of Rage (Mega Drive, 1991): the original's game, with up to four players, CPU partners and network play. It contains no part of the game: it reads your own ROM.</desc>
+    <genre>Beat 'em up</genre>
+  </game>
+</gameList>
