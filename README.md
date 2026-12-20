@@ -30,8 +30,8 @@ says what it restricts, as your service or, with `--system`, the system's.
 
 ## Building
 
-You need Zig 0.17. On Linux you also need SDL2's development files and pkg-config (Debian:
-`libsdl2-dev pkg-config`). A Windows build fetches its own SDL2.
+You need Zig 0.17. The first build downloads SDL3, which it builds from source for Linux and
+Windows alike.
 
 ```sh
 zig build                          # sorz, sorz-agent and sorz-server, in zig-out/bin

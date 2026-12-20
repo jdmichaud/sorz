@@ -1,14 +1,13 @@
 //! `SdlBackend`: the Linux/SDL platform (DESIGN.md). It presents through a window,
 //! a renderer and one streaming texture. It translates SDL's event queue into the
 //! project's events, with monotonic nanosecond time stamps. The performance counter is the
-//! clock. SDL's queued-audio API implements the bounded PCM queue contract. An event reports the
-//! relative mouse capture. This file has no palette logic and no game knowledge.
+//! clock. An SDL audio stream bound to the device implements the bounded PCM queue contract. An
+//! event reports the relative mouse capture. This file has no palette logic and no game knowledge.
 //!
 //! `SDL_InitSubSystem` starts each subsystem, and each one is released separately, so several
 //! backends (or the tests) can exist in one process. `deinit` is valid after a successful or a
 //! failed `start`.
 const std = @import("std");
-const builtin = @import("builtin");
 const sorz = @import("sorz");
 const platform = sorz.platform;
 const c = @import("c");
@@ -39,8 +38,8 @@ pub const SdlBackend = struct {
     capabilities: platform.Capabilities = .{},
     counter_base: u64 = 0,
     counter_freq: u64 = 1,
-    /// `SDL_GetTicks64` at `start`: the origin for the conversion of SDL event time stamps.
-    ticks_base_ms: u64 = 0,
+    /// `SDL_GetTicksNS` at `start`: the origin for the conversion of SDL event time stamps.
+    ticks_base_ns: u64 = 0,
     last_event_ns: u64 = 0,
 
     window: ?*c.SDL_Window = null,
@@ -48,7 +47,7 @@ pub const SdlBackend = struct {
     renderer: ?*c.SDL_Renderer = null,
     texture: ?*c.SDL_Texture = null,
     /// The texture's pixel format (`textureFormat`).
-    texture_format: u32 = c.SDL_PIXELFORMAT_RGBA32,
+    texture_format: c.SDL_PixelFormat = c.SDL_PIXELFORMAT_RGBA32,
     resolution: ?platform.Size = null,
     /// The window size that the backend last requested. A different actual size means that the
     /// user resized the window; a later mode change then keeps the user's size.
@@ -94,12 +93,14 @@ pub const SdlBackend = struct {
     transport: ?platform.Transport = null,
 
     pub const Audio = struct {
+        /// The stream that takes the game's samples, bound to `device`.
+        stream: ?*c.SDL_AudioStream = null,
         device: c.SDL_AudioDeviceID = 0,
         format: platform.AudioFormat = .{},
         bytes_per_frame: u32 = 0,
         capacity_frames: u64 = 0,
         /// All frames that `audio_queue` accepted. `played` is computed from this count and
-        /// SDL's queue size.
+        /// what the stream still holds.
         accepted_frames: u64 = 0,
         /// The frames that `audio_clear` discarded. They are never reported as played.
         discarded_frames: u64 = 0,
@@ -109,10 +110,10 @@ pub const SdlBackend = struct {
     pub const max_dimension: u32 = 16384;
     /// The largest window scale. It keeps `resolution * scale` inside a `u32`.
     pub const max_window_scale: u32 = 64;
-    /// The maximum number of project events for one SDL event. Only text input splits. SDL
-    /// delivers at most 31 bytes, and each chunk except the last holds at least five bytes (a
-    /// chunk ends only when a code point of up to four bytes does not fit). Thus seven chunks is
-    /// the bound.
+    /// The maximum number of project events for one SDL event. Only text input splits. A key
+    /// gives a few bytes; each chunk except the last holds at least five bytes (a chunk ends only
+    /// when a code point of up to four bytes does not fit), so eight chunks carry 31 bytes or more.
+    /// A longer text, which only an input method commits, loses its end.
     pub const max_events_per_sdl_event = 8;
 
     pub fn init(allocator: std.mem.Allocator, options: platform.HostOptions) !SdlBackend {
@@ -132,7 +133,7 @@ pub const SdlBackend = struct {
     /// acquired, then frees the Zig-owned state. Valid after a failed `start` or without one.
     pub fn deinit(self: *SdlBackend) void {
         self.closeAudio();
-        for (self.controllers.items) |o| c.SDL_GameControllerClose(o.handle);
+        for (self.controllers.items) |o| c.SDL_CloseGamepad(o.handle);
         self.controllers.deinit(self.allocator);
         self.destroyPresentation();
         if (self.subsystems != 0) c.SDL_QuitSubSystem(self.subsystems);
@@ -174,7 +175,7 @@ pub const SdlBackend = struct {
     // --- lifecycle ---------------------------------------------------------------------------
 
     fn initSubsystem(self: *SdlBackend, flags: u32) bool {
-        if (c.SDL_InitSubSystem(flags) != 0) {
+        if (!c.SDL_InitSubSystem(flags)) {
             std.log.warn("SDL subsystem 0x{x} unavailable: {s}", .{ flags, c.SDL_GetError() });
             return false;
         }
@@ -182,33 +183,28 @@ pub const SdlBackend = struct {
         return true;
     }
 
-    /// Timer, events and video are required. If the audio or controller subsystem fails, the
-    /// capability is reported as absent. A failed attempt releases the subsystems that it
-    /// acquired, so a later `start` begins from the state after `init`.
+    /// Events and video are required. If the audio or gamepad subsystem fails, the capability
+    /// is reported as absent. A failed attempt releases the subsystems that it acquired, so a
+    /// later `start` begins from the state after `init`. SDL3 declares itself aware of the
+    /// display's DPI on Windows, and sizes the window in the display's own pixels, which the
+    /// window scale divides exactly.
     fn start(ctx: *anyopaque) platform.PlatformError!platform.Capabilities {
         const self = cast(ctx);
         if (self.started) return self.capabilities;
-        _ = c.SDL_SetHint(c.SDL_HINT_RENDER_SCALE_QUALITY, "0");
-        // Windows stretches the window of a program that does not declare that it knows the
-        // display's DPI: on a display scaled to 150%, every pixel of the frame is 1.5 pixels
-        // wide. SDL declares it when video starts, and then sizes the window in the display's
-        // own pixels, which the window scale divides exactly.
-        if (builtin.os.tag == .windows) _ = c.SDL_SetHint(c.SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
         const held = self.subsystems;
         errdefer {
             const acquired = self.subsystems & ~held;
             if (acquired != 0) c.SDL_QuitSubSystem(acquired);
             self.subsystems = held;
         }
-        if (!self.initSubsystem(c.SDL_INIT_TIMER | c.SDL_INIT_EVENTS)) return error.DeviceFailure;
+        if (!self.initSubsystem(c.SDL_INIT_EVENTS)) return error.DeviceFailure;
         if (!self.initSubsystem(c.SDL_INIT_VIDEO)) return error.DeviceFailure;
         const audio = self.initSubsystem(c.SDL_INIT_AUDIO);
-        const controllers = self.initSubsystem(c.SDL_INIT_GAMECONTROLLER);
+        const controllers = self.initSubsystem(c.SDL_INIT_GAMEPAD);
         self.counter_freq = @max(c.SDL_GetPerformanceFrequency(), 1);
         self.counter_base = c.SDL_GetPerformanceCounter();
-        self.ticks_base_ms = c.SDL_GetTicks64();
+        self.ticks_base_ns = c.SDL_GetTicksNS();
         self.last_event_ns = 0;
-        c.SDL_StartTextInput();
         self.started = true;
         self.capabilities = .{ .video = true, .audio = audio, .controllers = controllers };
         return self.capabilities;
@@ -234,16 +230,11 @@ pub const SdlBackend = struct {
         return counterToNs(delta, self.counter_freq);
     }
 
-    /// Converts an SDL event time stamp (milliseconds, 32-bit, `SDL_GetTicks` domain) into the
-    /// `now_ns` domain. The result is never later than now and never earlier than the previous
-    /// event, so the delivery order and the time stamps agree.
-    fn eventTimeNs(self: *SdlBackend, timestamp_ms: u32) u64 {
-        const now = self.elapsedNs();
-        const now_ms = c.SDL_GetTicks64();
-        const age_ms: u32 = @as(u32, @truncate(now_ms)) -% timestamp_ms;
-        const event_ms = now_ms -| age_ms;
-        var t = (event_ms -| self.ticks_base_ms) * std.time.ns_per_ms;
-        if (t > now) t = now;
+    /// Converts an SDL event time stamp (nanoseconds, `SDL_GetTicksNS` domain) into the `now_ns`
+    /// domain. The result is never later than now and never earlier than the previous event, so
+    /// the delivery order and the time stamps agree.
+    fn eventTimeNs(self: *SdlBackend, timestamp_ns: u64) u64 {
+        const t = @min(timestamp_ns -| self.ticks_base_ns, self.elapsedNs());
         return self.orderedTime(t);
     }
 
@@ -355,9 +346,10 @@ pub const SdlBackend = struct {
 
     /// The usable area of the display that shows the window, if SDL can report it.
     fn displayBounds(self: *const SdlBackend) ?platform.Size {
-        const index = if (self.window) |w| @max(c.SDL_GetWindowDisplayIndex(w), 0) else 0;
+        const display = if (self.window) |w| c.SDL_GetDisplayForWindow(w) else c.SDL_GetPrimaryDisplay();
+        if (display == 0) return null;
         var rect: c.SDL_Rect = undefined;
-        if (c.SDL_GetDisplayUsableBounds(index, &rect) != 0 or rect.w <= 0 or rect.h <= 0) return null;
+        if (!c.SDL_GetDisplayUsableBounds(display, &rect) or rect.w <= 0 or rect.h <= 0) return null;
         return .{ .width = @intCast(rect.w), .height = @intCast(rect.h) };
     }
 
@@ -368,11 +360,10 @@ pub const SdlBackend = struct {
         const window = self.window orelse return;
         var w: c_int = 0;
         var h: c_int = 0;
-        c.SDL_GetWindowSize(window, &w, &h);
-        if (w < 0 or h < 0) return;
+        if (!c.SDL_GetWindowSize(window, &w, &h) or w < 0 or h < 0) return;
         if (@as(u32, @intCast(w)) != self.window_size.width or @as(u32, @intCast(h)) != self.window_size.height) return;
         const size = fitWindowSize(width, height, self.options.initial_window_scale, self.displayBounds());
-        c.SDL_SetWindowSize(window, @intCast(size.width), @intCast(size.height));
+        _ = c.SDL_SetWindowSize(window, @intCast(size.width), @intCast(size.height));
         self.window_size = size;
     }
 
@@ -384,22 +375,23 @@ pub const SdlBackend = struct {
         self.options.initial_window_scale = std.math.clamp(scale, 1, max_window_scale);
         self.fullscreen = fullscreen;
         const window = self.window orelse return;
-        if (c.SDL_SetWindowFullscreen(window, if (fullscreen) c.SDL_WINDOW_FULLSCREEN_DESKTOP else 0) != 0) {
+        // The whole display at the desktop's mode: SDL3's full screen without a mode.
+        if (!c.SDL_SetWindowFullscreen(window, fullscreen)) {
             std.log.warn("the window cannot change its mode: {s}", .{c.SDL_GetError()});
             return;
         }
         if (fullscreen) return;
         const res = self.resolution orelse return;
         const size = fitWindowSize(res.width, res.height, self.options.initial_window_scale, self.displayBounds());
-        c.SDL_SetWindowSize(window, @intCast(size.width), @intCast(size.height));
+        _ = c.SDL_SetWindowSize(window, @intCast(size.width), @intCast(size.height));
         self.window_size = size;
     }
 
     fn createPresentation(self: *SdlBackend, width: u32, height: u32) platform.PlatformError!void {
         const size = fitWindowSize(width, height, self.options.initial_window_scale, self.displayBounds());
-        var flags: u32 = c.SDL_WINDOW_SHOWN | c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_ALLOW_HIGHDPI;
-        if (self.fullscreen) flags |= c.SDL_WINDOW_FULLSCREEN_DESKTOP;
-        const window = c.SDL_CreateWindow(self.title.ptr, c.SDL_WINDOWPOS_CENTERED, c.SDL_WINDOWPOS_CENTERED, @intCast(size.width), @intCast(size.height), flags) orelse {
+        var flags: c.SDL_WindowFlags = c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        if (self.fullscreen) flags |= c.SDL_WINDOW_FULLSCREEN;
+        const window = c.SDL_CreateWindow(self.title.ptr, @intCast(size.width), @intCast(size.height), flags) orelse {
             std.log.err("SDL_CreateWindow failed: {s}", .{c.SDL_GetError()});
             return error.DeviceFailure;
         };
@@ -415,44 +407,41 @@ pub const SdlBackend = struct {
         self.renderer = created.renderer;
         self.texture = texture;
         self.window_size = size;
+        // SDL3 sends text input only for a window that asked for it.
+        _ = c.SDL_StartTextInput(window);
     }
 
     const CreatedRenderer = struct { renderer: *c.SDL_Renderer, asked_vsync: bool };
 
+    /// SDL's best renderer for the window (an accelerated one where there is one), else its
+    /// software renderer; with vsync when the host prefers it and the renderer takes it.
     fn createRenderer(self: *const SdlBackend, window: *c.SDL_Window) ?CreatedRenderer {
-        if (self.force_software_renderer) {
-            const r = c.SDL_CreateRenderer(window, -1, c.SDL_RENDERER_SOFTWARE) orelse return null;
-            return .{ .renderer = r, .asked_vsync = false };
-        }
-        if (self.options.prefer_vsync) {
-            if (c.SDL_CreateRenderer(window, -1, c.SDL_RENDERER_ACCELERATED | c.SDL_RENDERER_PRESENTVSYNC)) |r| {
-                return .{ .renderer = r, .asked_vsync = true };
-            }
-        }
-        if (c.SDL_CreateRenderer(window, -1, c.SDL_RENDERER_ACCELERATED)) |r| return .{ .renderer = r, .asked_vsync = false };
-        const r = c.SDL_CreateRenderer(window, -1, c.SDL_RENDERER_SOFTWARE) orelse return null;
-        return .{ .renderer = r, .asked_vsync = false };
+        const r = if (self.force_software_renderer)
+            c.SDL_CreateRenderer(window, c.SDL_SOFTWARE_RENDERER) orelse return null
+        else
+            c.SDL_CreateRenderer(window, null) orelse c.SDL_CreateRenderer(window, c.SDL_SOFTWARE_RENDERER) orelse return null;
+        const asked_vsync = !self.force_software_renderer and self.options.prefer_vsync and c.SDL_SetRenderVSync(r, 1);
+        return .{ .renderer = r, .asked_vsync = asked_vsync };
     }
 
-    /// SDL's software driver sets `PRESENTVSYNC` in its renderer info, also when the flag was not
-    /// requested, and its `SDL_RenderPresent` does not wait for the display. Thus the flag alone
-    /// does not prove display pacing. Only an accelerated renderer that this backend created with
-    /// the flag counts as paced.
+    /// SDL's software renderer does not wait for the display when it presents, whatever its vsync
+    /// says. Thus vsync alone does not prove display pacing: only an accelerated renderer that
+    /// this backend gave vsync counts as paced.
     fn recordRendererInfo(self: *SdlBackend, created: CreatedRenderer) void {
-        var info: c.SDL_RendererInfo = undefined;
-        if (c.SDL_GetRendererInfo(created.renderer, &info) != 0) return;
-        self.software = info.flags & c.SDL_RENDERER_SOFTWARE != 0;
-        self.vsync = created.asked_vsync and !self.software and info.flags & c.SDL_RENDERER_PRESENTVSYNC != 0;
+        const name = c.SDL_GetRendererName(created.renderer) orelse return;
+        const text = std.mem.span(name);
+        self.software = std.mem.eql(u8, text, c.SDL_SOFTWARE_RENDERER);
+        var vsync: c_int = 0;
+        self.vsync = created.asked_vsync and !self.software and c.SDL_GetRenderVSync(created.renderer, &vsync) and vsync != 0;
         // The SDL driver in use, for the host's start-up line: "opengl", "software",
         // "opengles2" and others. A window that never paints is almost always a driver problem,
         // and only this code knows the driver.
-        const text = std.mem.sliceTo(info.name, 0);
         const n = @min(text.len, self.renderer_name_buf.len);
         @memcpy(self.renderer_name_buf[0..n], text[0..n]);
         self.renderer_name_len = n;
     }
 
-    /// The name of the driver, as `SDL_GetRendererInfo` reports it.
+    /// The name of the driver, as `SDL_GetRendererName` reports it.
     pub fn rendererName(self: *const SdlBackend) []const u8 {
         return self.renderer_name_buf[0..self.renderer_name_len];
     }
@@ -467,8 +456,10 @@ pub const SdlBackend = struct {
             std.log.err("SDL_CreateTexture({d}x{d}) failed: {s}", .{ width, height, c.SDL_GetError() });
             return null;
         };
-        // The frame is opaque: its pixels replace the window's, with no blending.
+        // The frame is opaque: its pixels replace the window's, with no blending. Its pixels are
+        // scaled as squares, never smoothed.
         _ = c.SDL_SetTextureBlendMode(texture, c.SDL_BLENDMODE_NONE);
+        _ = c.SDL_SetTextureScaleMode(texture, c.SDL_SCALEMODE_NEAREST);
         self.texture_format = format;
         return texture;
     }
@@ -478,13 +469,15 @@ pub const SdlBackend = struct {
     /// The software renderer scales on the CPU, and converts each pixel of the window on the way
     /// when the formats differ: its texture takes the window's format when it has it, and the
     /// frame is converted into it at its own size (`present`), which leaves a plain stretch.
-    fn textureFormat(self: *const SdlBackend, renderer: *c.SDL_Renderer, window: *c.SDL_Window) u32 {
+    fn textureFormat(self: *const SdlBackend, renderer: *c.SDL_Renderer, window: *c.SDL_Window) c.SDL_PixelFormat {
         if (!self.software) return c.SDL_PIXELFORMAT_RGBA32;
         const wanted = c.SDL_GetWindowPixelFormat(window);
-        var info: c.SDL_RendererInfo = undefined;
-        if (c.SDL_GetRendererInfo(renderer, &info) != 0) return c.SDL_PIXELFORMAT_RGBA32;
-        for (info.texture_formats[0..@min(info.num_texture_formats, info.texture_formats.len)]) |f| {
-            if (f == wanted) return wanted;
+        // The renderer's texture formats, a list that SDL_PIXELFORMAT_UNKNOWN ends.
+        const listed = c.SDL_GetPointerProperty(c.SDL_GetRendererProperties(renderer), c.SDL_PROP_RENDERER_TEXTURE_FORMATS_POINTER, null) orelse return c.SDL_PIXELFORMAT_RGBA32;
+        const formats: [*]const c.SDL_PixelFormat = @ptrCast(@alignCast(listed));
+        var i: usize = 0;
+        while (formats[i] != c.SDL_PIXELFORMAT_UNKNOWN) : (i += 1) {
+            if (formats[i] == wanted) return wanted;
         }
         return c.SDL_PIXELFORMAT_RGBA32;
     }
@@ -505,7 +498,7 @@ pub const SdlBackend = struct {
         const renderer = self.renderer orelse return null;
         var w: c_int = 0;
         var h: c_int = 0;
-        if (c.SDL_GetRendererOutputSize(renderer, &w, &h) != 0 or w < 0 or h < 0) return null;
+        if (!c.SDL_GetRenderOutputSize(renderer, &w, &h) or w < 0 or h < 0) return null;
         return .{ .width = @intCast(w), .height = @intCast(h) };
     }
 
@@ -520,14 +513,14 @@ pub const SdlBackend = struct {
         const texture = self.texture orelse return error.InvalidResolution;
         // SDL copies the rows into the texture. The backend keeps no reference to the buffer.
         if (self.texture_format == c.SDL_PIXELFORMAT_RGBA32) {
-            if (c.SDL_UpdateTexture(texture, null, frame.pixels.ptr, pitch) != 0) return error.DeviceFailure;
+            if (!c.SDL_UpdateTexture(texture, null, frame.pixels.ptr, pitch)) return error.DeviceFailure;
         } else {
             var pixels: ?*anyopaque = null;
             var texture_pitch: c_int = 0;
-            if (c.SDL_LockTexture(texture, null, &pixels, &texture_pitch) != 0) return error.DeviceFailure;
+            if (!c.SDL_LockTexture(texture, null, &pixels, &texture_pitch)) return error.DeviceFailure;
             const converted = c.SDL_ConvertPixels(@intCast(frame.width), @intCast(frame.height), c.SDL_PIXELFORMAT_RGBA32, frame.pixels.ptr, pitch, self.texture_format, pixels.?, texture_pitch);
             c.SDL_UnlockTexture(texture);
-            if (converted != 0) return error.DeviceFailure;
+            if (!converted) return error.DeviceFailure;
         }
         const out = self.outputSize() orelse platform.Size{ .width = res.width, .height = res.height };
         const out_w: i32 = @intCast(@min(out.width, std.math.maxInt(i32)));
@@ -539,8 +532,9 @@ pub const SdlBackend = struct {
             _ = c.SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
             _ = c.SDL_RenderClear(renderer);
         }
-        if (c.SDL_RenderCopy(renderer, texture, null, &dst) != 0) return error.DeviceFailure;
-        c.SDL_RenderPresent(renderer);
+        const dst_f: c.SDL_FRect = .{ .x = @floatFromInt(dst.x), .y = @floatFromInt(dst.y), .w = @floatFromInt(dst.w), .h = @floatFromInt(dst.h) };
+        if (!c.SDL_RenderTexture(renderer, texture, null, &dst_f)) return error.DeviceFailure;
+        _ = c.SDL_RenderPresent(renderer);
         self.frames_presented += 1;
     }
 
@@ -568,7 +562,7 @@ pub const SdlBackend = struct {
         }
         if (!self.started) return n;
         var ev: c.SDL_Event = undefined;
-        while (n < dst.len and c.SDL_PollEvent(&ev) != 0) {
+        while (n < dst.len and c.SDL_PollEvent(&ev)) {
             var out: [max_events_per_sdl_event]platform.Event = undefined;
             const count = self.translate(&ev, &out);
             for (out[0..count]) |e| {
@@ -592,28 +586,25 @@ pub const SdlBackend = struct {
     /// several events. `out` needs room for `max_events_per_sdl_event` events.
     fn translate(self: *SdlBackend, ev: *const c.SDL_Event, out: []platform.Event) usize {
         const payload: platform.Event.Payload = switch (ev.type) {
-            c.SDL_QUIT => .quit,
-            c.SDL_WINDOWEVENT => switch (ev.window.event) {
-                c.SDL_WINDOWEVENT_FOCUS_GAINED => blk2: {
-                    self.keyboard_focused = true;
-                    break :blk2 .focus_gained;
-                },
-                c.SDL_WINDOWEVENT_FOCUS_LOST => blk2: {
-                    const was_focused = self.keyboard_focused;
-                    self.keyboard_focused = false;
-                    // The pointer goes back to the desktop with the focus.
-                    self.setCapture(false);
-                    if (!was_focused) return 0;
-                    break :blk2 .focus_lost;
-                },
-                c.SDL_WINDOWEVENT_SIZE_CHANGED => .{ .drawable_resized = self.outputSize() orelse .{
-                    .width = @intCast(@max(ev.window.data1, 0)),
-                    .height = @intCast(@max(ev.window.data2, 0)),
-                } },
-                else => return 0,
+            c.SDL_EVENT_QUIT => .quit,
+            c.SDL_EVENT_WINDOW_FOCUS_GAINED => blk: {
+                self.keyboard_focused = true;
+                break :blk .focus_gained;
             },
-            c.SDL_KEYDOWN, c.SDL_KEYUP => blk: {
-                // SDL releases held keys before it queues WINDOWEVENT_FOCUS_LOST. Report the
+            c.SDL_EVENT_WINDOW_FOCUS_LOST => blk: {
+                const was_focused = self.keyboard_focused;
+                self.keyboard_focused = false;
+                // The pointer goes back to the desktop with the focus.
+                self.setCapture(false);
+                if (!was_focused) return 0;
+                break :blk .focus_lost;
+            },
+            c.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED => .{ .drawable_resized = self.outputSize() orelse .{
+                .width = @intCast(@max(ev.window.data1, 0)),
+                .height = @intCast(@max(ev.window.data2, 0)),
+            } },
+            c.SDL_EVENT_KEY_DOWN, c.SDL_EVENT_KEY_UP => blk: {
+                // SDL releases held keys before it queues the window's focus loss. Report the
                 // loss first, so these synthetic releases cannot commit a drag or a stroke.
                 // Injected events without a window are kept.
                 if (ev.key.windowID != 0 and self.window != null and
@@ -625,68 +616,70 @@ pub const SdlBackend = struct {
                 }
                 // Ctrl+F10 is the host's chord, and the game never sees it. It moves the pointer
                 // between the desktop and the game.
-                if (keyFromScancode(ev.key.keysym.scancode) == .f10 and (ev.key.keysym.mod & c.KMOD_CTRL) != 0) {
-                    if (ev.type == c.SDL_KEYDOWN) self.setCapture(!self.captured);
+                if (keyFromScancode(ev.key.scancode) == .f10 and (ev.key.mod & c.SDL_KMOD_CTRL) != 0) {
+                    if (ev.key.down) self.setCapture(!self.captured);
                     return 0;
                 }
-                const key: platform.Event.KeyEvent = .{ .key = keyFromScancode(ev.key.keysym.scancode), .repeat = ev.key.repeat != 0 };
-                break :blk if (ev.type == c.SDL_KEYDOWN) .{ .key_down = key } else .{ .key_up = key };
+                const key: platform.Event.KeyEvent = .{ .key = keyFromScancode(ev.key.scancode), .repeat = ev.key.repeat };
+                break :blk if (ev.key.down) .{ .key_down = key } else .{ .key_up = key };
             },
-            c.SDL_TEXTINPUT => {
+            c.SDL_EVENT_TEXT_INPUT => {
                 const t = self.eventTimeNs(ev.common.timestamp);
-                return splitText(std.mem.sliceTo(&ev.text.text, 0), t, out);
+                const text: []const u8 = if (ev.text.text) |p| std.mem.span(p) else "";
+                return splitText(text, t, out);
             },
-            c.SDL_MOUSEMOTION => blk: {
+            c.SDL_EVENT_MOUSE_MOTION => blk: {
                 if (self.relative_wanted and !self.captured) return 0;
-                const motion = self.pageMotion(ev.motion.xrel, ev.motion.yrel);
-                const at = self.pagePoint(ev.motion.x, ev.motion.y);
+                const motion = self.pageMotion(wholePixels(ev.motion.xrel), wholePixels(ev.motion.yrel));
+                const at = self.pagePoint(wholePixels(ev.motion.x), wholePixels(ev.motion.y));
                 break :blk .{ .mouse_motion = .{ .dx = motion.dx, .dy = motion.dy, .x = at.x, .y = at.y } };
             },
-            c.SDL_MOUSEBUTTONDOWN, c.SDL_MOUSEBUTTONUP => blk: {
+            c.SDL_EVENT_MOUSE_BUTTON_DOWN, c.SDL_EVENT_MOUSE_BUTTON_UP => blk: {
                 // A click while the desktop has the pointer captures the pointer. The game does
                 // not get this click.
-                if (self.swallow_button_up and ev.type == c.SDL_MOUSEBUTTONUP) {
+                if (self.swallow_button_up and !ev.button.down) {
                     self.swallow_button_up = false;
                     return 0;
                 }
-                if (!self.captured and self.relative_wanted and ev.type == c.SDL_MOUSEBUTTONDOWN) {
+                if (!self.captured and self.relative_wanted and ev.button.down) {
                     self.setCapture(true);
                     self.swallow_button_up = true;
                     return 0;
                 }
-                const at = self.pagePoint(ev.button.x, ev.button.y);
+                const at = self.pagePoint(wholePixels(ev.button.x), wholePixels(ev.button.y));
                 const button: platform.Event.MouseButtonEvent = .{ .button = mouseButton(ev.button.button), .x = at.x, .y = at.y };
-                break :blk if (ev.type == c.SDL_MOUSEBUTTONDOWN) .{ .mouse_button_down = button } else .{ .mouse_button_up = button };
+                break :blk if (ev.button.down) .{ .mouse_button_down = button } else .{ .mouse_button_up = button };
             },
-            c.SDL_MOUSEWHEEL => blk: {
+            c.SDL_EVENT_MOUSE_WHEEL => blk: {
+                // SDL's whole steps, its fractions of a step (smooth scrolling) gathered.
                 const sign: i32 = if (ev.wheel.direction == c.SDL_MOUSEWHEEL_FLIPPED) -1 else 1;
-                break :blk .{ .mouse_wheel = .{ .dx = ev.wheel.x * sign, .dy = ev.wheel.y * sign } };
+                break :blk .{ .mouse_wheel = .{ .dx = ev.wheel.integer_x * sign, .dy = ev.wheel.integer_y * sign } };
             },
             // A joystick SDL has no gamepad mapping for (a Mega Drive pad, say) gets the generic
             // one (`genericMapping`), and is opened as a gamepad: SDL tells nothing more of it.
-            // One it maps comes as CONTROLLERDEVICEADDED.
-            c.SDL_JOYDEVICEADDED => blk: {
-                const index = ev.cdevice.which;
-                if (c.SDL_IsGameController(index) != 0) return 0;
-                if (!addGenericMapping(index)) return 0;
-                const id = self.openController(index) orelse return 0;
+            // One it maps comes as GAMEPAD_ADDED.
+            c.SDL_EVENT_JOYSTICK_ADDED => blk: {
+                const instance = ev.jdevice.which;
+                if (c.SDL_IsGamepad(instance)) return 0;
+                if (!addGenericMapping(instance)) return 0;
+                const id = self.openController(instance) orelse return 0;
                 break :blk .{ .controller_added = id };
             },
-            c.SDL_CONTROLLERDEVICEADDED => blk: {
+            c.SDL_EVENT_GAMEPAD_ADDED => blk: {
                 // Opened already (with the generic mapping): not twice.
-                if (c.SDL_GameControllerFromInstanceID(c.SDL_JoystickGetDeviceInstanceID(ev.cdevice.which)) != null) return 0;
-                const id = self.openController(ev.cdevice.which) orelse return 0;
+                if (c.SDL_GetGamepadFromID(ev.gdevice.which) != null) return 0;
+                const id = self.openController(ev.gdevice.which) orelse return 0;
                 break :blk .{ .controller_added = id };
             },
-            c.SDL_CONTROLLERDEVICEREMOVED => blk: {
-                self.closeController(ev.cdevice.which);
-                break :blk .{ .controller_removed = controllerId(ev.cdevice.which) };
+            c.SDL_EVENT_GAMEPAD_REMOVED => blk: {
+                self.closeController(ev.gdevice.which);
+                break :blk .{ .controller_removed = controllerId(ev.gdevice.which) };
             },
-            c.SDL_CONTROLLERBUTTONDOWN, c.SDL_CONTROLLERBUTTONUP => blk: {
-                const button: platform.Event.ControllerButtonEvent = .{ .controller = controllerId(ev.cbutton.which), .button = @fromBackingInt(ev.cbutton.button) };
-                break :blk if (ev.type == c.SDL_CONTROLLERBUTTONDOWN) .{ .controller_button_down = button } else .{ .controller_button_up = button };
+            c.SDL_EVENT_GAMEPAD_BUTTON_DOWN, c.SDL_EVENT_GAMEPAD_BUTTON_UP => blk: {
+                const button: platform.Event.ControllerButtonEvent = .{ .controller = controllerId(ev.gbutton.which), .button = @fromBackingInt(ev.gbutton.button) };
+                break :blk if (ev.gbutton.down) .{ .controller_button_down = button } else .{ .controller_button_up = button };
             },
-            c.SDL_CONTROLLERAXISMOTION => .{ .controller_axis = .{ .controller = controllerId(ev.caxis.which), .axis = @fromBackingInt(ev.caxis.axis), .value = ev.caxis.value } },
+            c.SDL_EVENT_GAMEPAD_AXIS_MOTION => .{ .controller_axis = .{ .controller = controllerId(ev.gaxis.which), .axis = @fromBackingInt(ev.gaxis.axis), .value = ev.gaxis.value } },
             else => return 0,
         };
         out[0] = .{ .time_ns = self.eventTimeNs(ev.common.timestamp), .payload = payload };
@@ -714,49 +707,48 @@ pub const SdlBackend = struct {
         return count;
     }
 
-    /// Gives the joystick at `index` the generic gamepad mapping, from its GUID and its counts of
+    /// Gives the joystick `instance` the generic gamepad mapping, from its GUID and its counts of
     /// axes, buttons and hats. False when SDL refuses it.
-    fn addGenericMapping(index: i32) bool {
-        const joystick = c.SDL_JoystickOpen(index) orelse return false;
-        defer c.SDL_JoystickClose(joystick);
+    fn addGenericMapping(instance: c.SDL_JoystickID) bool {
+        const joystick = c.SDL_OpenJoystick(instance) orelse return false;
+        defer c.SDL_CloseJoystick(joystick);
         var guid: [33]u8 = undefined;
-        c.SDL_JoystickGetGUIDString(c.SDL_JoystickGetDeviceGUID(index), &guid, guid.len);
+        c.SDL_GUIDToString(c.SDL_GetJoystickGUIDForID(instance), &guid, guid.len);
         var buf: [max_mapping]u8 = undefined;
-        const mapping = genericMapping(&buf, std.mem.sliceTo(&guid, 0), @intCast(@max(c.SDL_JoystickNumAxes(joystick), 0)), @intCast(@max(c.SDL_JoystickNumButtons(joystick), 0)), c.SDL_JoystickNumHats(joystick) > 0);
-        if (c.SDL_GameControllerAddMapping(mapping.ptr) < 0) return false;
+        const mapping = genericMapping(&buf, std.mem.sliceTo(&guid, 0), @intCast(@max(c.SDL_GetNumJoystickAxes(joystick), 0)), @intCast(@max(c.SDL_GetNumJoystickButtons(joystick), 0)), c.SDL_GetNumJoystickHats(joystick) > 0);
+        if (c.SDL_AddGamepadMapping(mapping.ptr) < 0) return false;
         std.log.info("the joystick {s} has no gamepad mapping: the generic one ({s})", .{ guid[0..32], mapping });
         return true;
     }
 
     fn controllerId(instance: c.SDL_JoystickID) platform.ControllerId {
-        return @fromBackingInt(@as(u32, @bitCast(instance)));
+        return @fromBackingInt(@as(u32, instance));
     }
 
-    /// Opens the controller at a device index and returns its instance id.
-    fn openController(self: *SdlBackend, device_index: i32) ?platform.ControllerId {
-        const handle = c.SDL_GameControllerOpen(device_index) orelse return null;
-        const joystick = c.SDL_GameControllerGetJoystick(handle) orelse {
-            c.SDL_GameControllerClose(handle);
+    /// Opens the gamepad `instance` and returns its id.
+    fn openController(self: *SdlBackend, instance: c.SDL_JoystickID) ?platform.ControllerId {
+        const handle = c.SDL_OpenGamepad(instance) orelse return null;
+        const joystick = c.SDL_GetGamepadJoystick(handle) orelse {
+            c.SDL_CloseGamepad(handle);
             return null;
         };
-        const instance = c.SDL_JoystickInstanceID(joystick);
-        var o: Opened = .{ .handle = handle, .instance = instance };
+        var o: Opened = .{ .handle = handle, .instance = c.SDL_GetJoystickID(joystick) };
         // Its model: SDL's GUID (the same for every pad of the model); its name: the device's
         // (not a mapping's, which the generic one names "generic gamepad").
-        c.SDL_JoystickGetGUIDString(c.SDL_JoystickGetGUID(joystick), &o.model, o.model.len);
-        const name = if (c.SDL_JoystickName(joystick)) |n| std.mem.span(n) else "";
+        c.SDL_GUIDToString(c.SDL_GetJoystickGUID(joystick), &o.model, o.model.len);
+        const name = if (c.SDL_GetJoystickName(joystick)) |n| std.mem.span(n) else "";
         o.name_len = @intCast(@min(name.len, o.name.len));
         @memcpy(o.name[0..o.name_len], name[0..o.name_len]);
         self.controllers.append(self.allocator, o) catch {
-            c.SDL_GameControllerClose(handle);
+            c.SDL_CloseGamepad(handle);
             return null;
         };
-        return controllerId(instance);
+        return controllerId(o.instance);
     }
 
     /// An open controller: SDL's handle and instance, its GUID's text and its name.
     const Opened = struct {
-        handle: *c.SDL_GameController,
+        handle: *c.SDL_Gamepad,
         instance: c.SDL_JoystickID,
         model: [33]u8 = @splat(0),
         name: [64]u8 = @splat(0),
@@ -775,7 +767,7 @@ pub const SdlBackend = struct {
         for (self.controllers.items, 0..) |o, i| {
             if (o.instance == instance) {
                 _ = self.controllers.swapRemove(i);
-                c.SDL_GameControllerClose(o.handle);
+                c.SDL_CloseGamepad(o.handle);
                 return;
             }
         }
@@ -789,77 +781,85 @@ pub const SdlBackend = struct {
         if (!self.capabilities.audio) return error.Unsupported;
         if (requested.channels == 0 or requested.sample_rate == 0 or requested.sample_rate > std.math.maxInt(c_int)) return error.Unsupported;
         self.closeAudio();
-        const desired: c.SDL_AudioSpec = .{
-            .freq = @intCast(requested.sample_rate),
-            .format = c.AUDIO_S16SYS,
-            .channels = requested.channels,
-            .samples = 1024,
-        };
-        var obtained: c.SDL_AudioSpec = undefined;
-        // The device's own rate is taken (the game resamples), not its channels: SDL mixes the
-        // game's down or up to a surround device's (WASAPI reports a 5.1 or 7.1 output's own
-        // layout when allowed to change it, and the game plays stereo only).
-        const device = c.SDL_OpenAudioDevice(null, 0, &desired, &obtained, c.SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+        const device = c.SDL_OpenAudioDevice(c.SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, null);
         if (device == 0) {
             std.log.err("SDL_OpenAudioDevice failed: {s}", .{c.SDL_GetError()});
             return error.DeviceFailure;
         }
-        if (obtained.format != c.AUDIO_S16SYS or obtained.channels == 0 or obtained.freq <= 0) {
+        var device_spec: c.SDL_AudioSpec = undefined;
+        if (!c.SDL_GetAudioDeviceFormat(device, &device_spec, null) or device_spec.freq <= 0) {
+            std.log.err("SDL_GetAudioDeviceFormat failed: {s}", .{c.SDL_GetError()});
             c.SDL_CloseAudioDevice(device);
-            return error.Unsupported;
+            return error.DeviceFailure;
         }
-        const format: platform.AudioFormat = .{ .channels = obtained.channels, .sample_rate = @intCast(obtained.freq) };
+        // The device's own rate is taken (the game resamples, SDL does not), not its channels:
+        // the stream mixes the game's down or up to a surround device's (WASAPI reports a 5.1 or
+        // 7.1 output's own layout, and the game plays stereo only).
+        const spec: c.SDL_AudioSpec = .{ .format = c.SDL_AUDIO_S16, .channels = requested.channels, .freq = device_spec.freq };
+        const stream = c.SDL_CreateAudioStream(&spec, &device_spec) orelse {
+            std.log.err("SDL_CreateAudioStream failed: {s}", .{c.SDL_GetError()});
+            c.SDL_CloseAudioDevice(device);
+            return error.DeviceFailure;
+        };
+        if (!c.SDL_BindAudioStream(device, stream)) {
+            std.log.err("SDL_BindAudioStream failed: {s}", .{c.SDL_GetError()});
+            c.SDL_DestroyAudioStream(stream);
+            c.SDL_CloseAudioDevice(device);
+            return error.DeviceFailure;
+        }
+        const format: platform.AudioFormat = .{ .channels = requested.channels, .sample_rate = @intCast(device_spec.freq) };
         self.audio = .{
+            .stream = stream,
             .device = device,
             .format = format,
-            .bytes_per_frame = @as(u32, obtained.channels) * @sizeOf(i16),
+            .bytes_per_frame = @as(u32, requested.channels) * @sizeOf(i16),
             .capacity_frames = if (self.audio_capacity_frames != 0) self.audio_capacity_frames else format.sample_rate,
         };
-        c.SDL_PauseAudioDevice(device, 0);
+        _ = c.SDL_ResumeAudioStreamDevice(stream);
         return format;
     }
 
     fn queuedFrames(self: *const SdlBackend) u64 {
-        if (self.audio.device == 0) return 0;
-        return c.SDL_GetQueuedAudioSize(self.audio.device) / self.audio.bytes_per_frame;
+        const stream = self.audio.stream orelse return 0;
+        return @as(u64, @intCast(@max(c.SDL_GetAudioStreamQueued(stream), 0))) / self.audio.bytes_per_frame;
     }
 
     fn audioQueue(ctx: *anyopaque, samples: []const i16) platform.PlatformError!usize {
         const self = cast(ctx);
-        if (self.audio.device == 0) return error.DeviceFailure;
+        const stream = self.audio.stream orelse return error.DeviceFailure;
         const channels: usize = self.audio.format.channels;
         const offered = samples.len / channels;
         const room = self.audio.capacity_frames -| self.queuedFrames();
         const accepted: usize = @intCast(@min(offered, room));
         if (accepted == 0) return 0;
-        const bytes: u32 = @intCast(accepted * self.audio.bytes_per_frame);
-        if (c.SDL_QueueAudio(self.audio.device, samples.ptr, bytes) != 0) return error.DeviceFailure;
+        const bytes: c_int = @intCast(accepted * self.audio.bytes_per_frame);
+        if (!c.SDL_PutAudioStreamData(stream, samples.ptr, bytes)) return error.DeviceFailure;
         self.audio.accepted_frames += accepted;
         return accepted;
     }
 
-    /// `played` counts the frames that SDL took from its queue for the device. Discarded frames
-    /// are not counted.
+    /// `played` counts the frames that the device took from the stream. Discarded frames are not
+    /// counted.
     fn audioStatus(ctx: *anyopaque) platform.AudioStatus {
         const self = cast(ctx);
-        if (self.audio.device == 0) return .{};
+        const stream = self.audio.stream orelse return .{};
         const queued = self.queuedFrames();
-        const status = c.SDL_GetAudioDeviceStatus(self.audio.device);
+        const paused = c.SDL_AudioStreamDevicePaused(stream);
         return .{
             .queued_frames = queued,
             .played_frames = self.audio.accepted_frames -| self.audio.discarded_frames -| queued,
-            .running = status == c.SDL_AUDIO_PLAYING,
-            .suspended = status != c.SDL_AUDIO_PLAYING,
+            .running = !paused,
+            .suspended = paused,
         };
     }
 
     fn audioClear(ctx: *anyopaque) void {
         const self = cast(ctx);
-        if (self.audio.device == 0) return;
-        c.SDL_LockAudioDevice(self.audio.device);
+        const stream = self.audio.stream orelse return;
+        _ = c.SDL_LockAudioStream(stream);
         self.audio.discarded_frames += self.queuedFrames();
-        c.SDL_ClearQueuedAudio(self.audio.device);
-        c.SDL_UnlockAudioDevice(self.audio.device);
+        _ = c.SDL_ClearAudioStream(stream);
+        _ = c.SDL_UnlockAudioStream(stream);
     }
 
     fn audioClose(ctx: *anyopaque) void {
@@ -867,6 +867,7 @@ pub const SdlBackend = struct {
     }
 
     fn closeAudio(self: *SdlBackend) void {
+        if (self.audio.stream) |stream| c.SDL_DestroyAudioStream(stream);
         if (self.audio.device != 0) c.SDL_CloseAudioDevice(self.audio.device);
         self.audio = .{};
     }
@@ -879,13 +880,14 @@ pub const SdlBackend = struct {
         const self = cast(ctx);
         if (!self.started) return error.NotStarted;
         self.relative_wanted = enabled;
-        const rc = c.SDL_SetRelativeMouseMode(if (enabled) c.SDL_TRUE else c.SDL_FALSE);
-        const actual = c.SDL_GetRelativeMouseMode() == c.SDL_TRUE;
+        // SDL3's relative mode is a window's: none before the window exists.
+        const granted = if (self.window) |w| c.SDL_SetWindowRelativeMouseMode(w, enabled) else !enabled;
+        const actual = self.relativeMode();
         self.captured = actual;
-        _ = c.SDL_ShowCursor(if (actual) c.SDL_DISABLE else c.SDL_ENABLE);
+        showCursor(!actual);
         const t = self.orderedTime(self.elapsedNs());
         self.pending.append(self.allocator, .{ .time_ns = t, .payload = .{ .capture_changed = actual } }) catch return error.OutOfMemory;
-        if (rc != 0) return error.Unsupported;
+        if (!granted) return error.Unsupported;
     }
 
     /// The device-count scale, as a fraction. The host sets it from `--mouse-scale`.
@@ -910,15 +912,30 @@ pub const SdlBackend = struct {
     /// `setRelativeMouse` without the `NotStarted` contract, so an event handler can use it.
     fn setCapture(self: *SdlBackend, enabled: bool) void {
         if (!self.started or enabled == self.captured) return;
-        _ = c.SDL_SetRelativeMouseMode(if (enabled) c.SDL_TRUE else c.SDL_FALSE);
-        self.captured = c.SDL_GetRelativeMouseMode() == c.SDL_TRUE;
-        _ = c.SDL_ShowCursor(if (self.captured) c.SDL_DISABLE else c.SDL_ENABLE);
+        if (self.window) |w| _ = c.SDL_SetWindowRelativeMouseMode(w, enabled);
+        self.captured = self.relativeMode();
+        showCursor(!self.captured);
         const t = self.orderedTime(self.elapsedNs());
         self.pending.append(self.allocator, .{ .time_ns = t, .payload = .{ .capture_changed = self.captured } }) catch {};
         self.motion_residue_x = 0;
         self.motion_residue_y = 0;
     }
+
+    /// Whether the window has the pointer in relative mode.
+    fn relativeMode(self: *const SdlBackend) bool {
+        const w = self.window orelse return false;
+        return c.SDL_GetWindowRelativeMouseMode(w);
+    }
+
+    fn showCursor(shown: bool) void {
+        _ = if (shown) c.SDL_ShowCursor() else c.SDL_HideCursor();
+    }
 };
+
+/// A position or a motion of SDL's, in fractions of a pixel, as whole pixels.
+fn wholePixels(v: f32) i32 {
+    return @intFromFloat(std.math.clamp(@round(v), -1e9, 1e9));
+}
 
 // --- key and button mapping ------------------------------------------------------------------
 
@@ -979,8 +996,8 @@ const scancode_keys = [_]ScancodeKey{
     .{ c.SDL_SCANCODE_KP_3, .page_down },
 };
 
-const key_table: [c.SDL_NUM_SCANCODES]platform.Key = blk: {
-    var table: [c.SDL_NUM_SCANCODES]platform.Key = @splat(.unknown);
+const key_table: [c.SDL_SCANCODE_COUNT]platform.Key = blk: {
+    var table: [c.SDL_SCANCODE_COUNT]platform.Key = @splat(.unknown);
     for (scancode_keys) |entry| table[entry[0]] = entry[1];
     break :blk table;
 };
@@ -999,13 +1016,13 @@ pub fn mouseButton(sdl_button: u8) platform.MouseButton {
 /// Picks SDL's video driver whatever the environment says, on every platform: SDL reads the
 /// driver from its hint, and a hint of override priority wins over the environment variable.
 fn useVideoDriver(name: [*:0]const u8) void {
-    _ = c.SDL_SetHintWithPriority(c.SDL_HINT_VIDEODRIVER, name, c.SDL_HINT_OVERRIDE);
+    _ = c.SDL_SetHintWithPriority(c.SDL_HINT_VIDEO_DRIVER, name, c.SDL_HINT_OVERRIDE);
 }
 
 /// The tests run without a display or a sound card.
 fn useDummyDrivers() void {
     useVideoDriver("dummy");
-    _ = c.SDL_SetHintWithPriority(c.SDL_HINT_AUDIODRIVER, "dummy", c.SDL_HINT_OVERRIDE);
+    _ = c.SDL_SetHintWithPriority(c.SDL_HINT_AUDIO_DRIVER, "dummy", c.SDL_HINT_OVERRIDE);
 }
 
 fn startedBackend(scale: u32) !SdlBackend {
@@ -1018,7 +1035,16 @@ fn startedBackend(scale: u32) !SdlBackend {
 /// Reads the whole output of the renderer as RGBA32 rows of `width * 4` bytes.
 fn readBack(backend: *SdlBackend, dst: []u8, width: u32) !void {
     const renderer = backend.renderer orelse return error.NoRenderer;
-    if (c.SDL_RenderReadPixels(renderer, null, c.SDL_PIXELFORMAT_RGBA32, dst.ptr, @intCast(width * 4)) != 0) return error.ReadBackFailed;
+    const read = c.SDL_RenderReadPixels(renderer, null) orelse return error.ReadBackFailed;
+    defer c.SDL_DestroySurface(read);
+    const rgba = c.SDL_ConvertSurface(read, c.SDL_PIXELFORMAT_RGBA32) orelse return error.ReadBackFailed;
+    defer c.SDL_DestroySurface(rgba);
+    const row = width * 4;
+    const rows: usize = @intCast(rgba.*.h);
+    const pitch: usize = @intCast(rgba.*.pitch);
+    const pixels: [*]const u8 = @ptrCast(rgba.*.pixels orelse return error.ReadBackFailed);
+    if (@as(usize, @intCast(rgba.*.w)) != width or rows * row > dst.len) return error.ReadBackFailed;
+    for (0..rows) |y| @memcpy(dst[y * row ..][0..row], pixels[y * pitch ..][0..row]);
 }
 
 fn patternByte(x: u32, y: u32, channel: u32) u8 {
@@ -1218,7 +1244,7 @@ test "a window the user resized keeps its size and letterboxes the frame" {
     _ = try p.start();
     try p.setResolution(16, 12);
     // A window manager or the user resizes the window without the backend.
-    c.SDL_SetWindowSize(backend.window.?, 40, 40);
+    _ = c.SDL_SetWindowSize(backend.window.?, 40, 40);
     try std.testing.expectEqual(platform.Size{ .width = 40, .height = 40 }, backend.outputSize().?);
 
     try p.setResolution(8, 6);
@@ -1248,11 +1274,11 @@ test "the window's mode: a scale, the whole display and back" {
     backend.setWindowMode(3, false);
     try std.testing.expectEqual(platform.Size{ .width = 24, .height = 18 }, backend.outputSize().?);
     backend.setWindowMode(3, true);
-    try std.testing.expect(c.SDL_GetWindowFlags(backend.window.?) & c.SDL_WINDOW_FULLSCREEN_DESKTOP == c.SDL_WINDOW_FULLSCREEN_DESKTOP);
+    try std.testing.expect(c.SDL_GetWindowFlags(backend.window.?) & c.SDL_WINDOW_FULLSCREEN != 0);
     var frame: [8 * 6 * 4]u8 = @splat(0x7F);
     try p.present(.{ .width = 8, .height = 6, .stride = 32, .pixels = &frame });
     backend.setWindowMode(1, false);
-    try std.testing.expect(c.SDL_GetWindowFlags(backend.window.?) & c.SDL_WINDOW_FULLSCREEN_DESKTOP == 0);
+    try std.testing.expect(c.SDL_GetWindowFlags(backend.window.?) & c.SDL_WINDOW_FULLSCREEN == 0);
     try std.testing.expectEqual(platform.Size{ .width = 8, .height = 6 }, backend.outputSize().?);
 }
 
@@ -1264,11 +1290,14 @@ test "audio: open, bounded queue with partial acceptance, status, clear, close" 
     const caps = try p.start();
     try std.testing.expect(caps.audio);
     backend.audio_capacity_frames = 1000;
+    // The game's channels, at the device's own rate.
     const fmt = try p.audioOpen(.{ .channels = 2, .sample_rate = 8000 });
     try std.testing.expectEqual(@as(u8, 2), fmt.channels);
-    try std.testing.expectEqual(@as(u32, 8000), fmt.sample_rate);
+    var device_spec: c.SDL_AudioSpec = undefined;
+    try std.testing.expect(c.SDL_GetAudioDeviceFormat(backend.audio.device, &device_spec, null));
+    try std.testing.expectEqual(@as(u32, @intCast(device_spec.freq)), fmt.sample_rate);
     // Pause the device, so the dummy driver does not drain the queue during the count.
-    c.SDL_PauseAudioDevice(backend.audio.device, 1);
+    _ = c.SDL_PauseAudioStreamDevice(backend.audio.stream);
     try std.testing.expect(p.audioStatus().suspended);
 
     const samples: [2400]i16 = @splat(0x1234); // 1200 frames offered, 1000 fit
@@ -1287,7 +1316,7 @@ test "audio: open, bounded queue with partial acceptance, status, clear, close" 
     try std.testing.expectEqual(@as(u64, 300), p.audioStatus().queued_frames);
 
     // Let the device run. The frames that it takes are reported as played, never lost.
-    c.SDL_PauseAudioDevice(backend.audio.device, 0);
+    _ = c.SDL_ResumeAudioStreamDevice(backend.audio.stream);
     try std.testing.expect(p.audioStatus().running);
     c.SDL_Delay(50);
     status = p.audioStatus();
@@ -1340,7 +1369,7 @@ test "relative mouse requests report the actual capture state" {
     try std.testing.expectEqual(@as(usize, 1), p.pollEvents(&buf));
     try std.testing.expectEqual(platform.Event.Kind.capture_changed, std.meta.activeTag(buf[0].payload));
     try std.testing.expectEqual(granted, buf[0].payload.capture_changed);
-    try std.testing.expectEqual(c.SDL_GetRelativeMouseMode() == c.SDL_TRUE, buf[0].payload.capture_changed);
+    try std.testing.expectEqual(backend.relativeMode(), buf[0].payload.capture_changed);
     p.setRelativeMouse(false) catch {};
     try std.testing.expectEqual(@as(usize, 1), p.pollEvents(&buf));
     try std.testing.expect(!buf[0].payload.capture_changed);
@@ -1354,31 +1383,47 @@ test "translation: keys, buttons, wheel direction and timestamps" {
     _ = try p.start();
     var out: [4]platform.Event = undefined;
     var ev = std.mem.zeroes(c.SDL_Event);
-    ev.key = .{ .type = c.SDL_KEYDOWN, .timestamp = @truncate(c.SDL_GetTicks64()), .state = c.SDL_PRESSED, .repeat = 1, .keysym = .{ .scancode = c.SDL_SCANCODE_S } };
+    ev.key.type = c.SDL_EVENT_KEY_DOWN;
+    ev.key.timestamp = c.SDL_GetTicksNS();
+    ev.key.down = true;
+    ev.key.repeat = true;
+    ev.key.scancode = c.SDL_SCANCODE_S;
     try std.testing.expectEqual(@as(usize, 1), backend.translate(&ev, &out));
     try std.testing.expectEqual(platform.Key.s, out[0].payload.key_down.key);
     try std.testing.expect(out[0].payload.key_down.repeat);
     try std.testing.expect(out[0].time_ns <= p.nowNs());
 
-    ev.wheel = .{ .type = c.SDL_MOUSEWHEEL, .y = 1, .direction = c.SDL_MOUSEWHEEL_FLIPPED, .preciseY = 1 };
+    ev = std.mem.zeroes(c.SDL_Event);
+    ev.wheel.type = c.SDL_EVENT_MOUSE_WHEEL;
+    ev.wheel.y = 1;
+    ev.wheel.integer_y = 1;
+    ev.wheel.direction = c.SDL_MOUSEWHEEL_FLIPPED;
     try std.testing.expectEqual(@as(usize, 1), backend.translate(&ev, &out));
     try std.testing.expectEqual(@as(i32, -1), out[0].payload.mouse_wheel.dy);
     // A time stamp of 0 ms is before the backend's origin. It is clamped to the time of the
     // previous event, never earlier, so the delivery order and the time stamps agree.
     const first = out[0].time_ns;
 
-    ev.button = .{ .type = c.SDL_MOUSEBUTTONUP, .timestamp = @truncate(c.SDL_GetTicks64()), .button = c.SDL_BUTTON_RIGHT, .state = c.SDL_RELEASED, .clicks = 1, .x = 3, .y = 4 };
+    ev = std.mem.zeroes(c.SDL_Event);
+    ev.button.type = c.SDL_EVENT_MOUSE_BUTTON_UP;
+    ev.button.timestamp = c.SDL_GetTicksNS();
+    ev.button.button = c.SDL_BUTTON_RIGHT;
+    ev.button.clicks = 1;
+    ev.button.x = 3;
+    ev.button.y = 4;
     try std.testing.expectEqual(@as(usize, 1), backend.translate(&ev, &out));
     try std.testing.expectEqual(platform.MouseButton.right, out[0].payload.mouse_button_up.button);
     try std.testing.expectEqual(@as(i32, 4), out[0].payload.mouse_button_up.y);
     try std.testing.expect(out[0].time_ns >= first);
 
-    ev.text = .{ .type = c.SDL_TEXTINPUT };
-    @memcpy(ev.text.text[0..9], "abcdefghi");
+    ev = std.mem.zeroes(c.SDL_Event);
+    ev.text.type = c.SDL_EVENT_TEXT_INPUT;
+    ev.text.text = "abcdefghi";
     try std.testing.expectEqual(@as(usize, 2), backend.translate(&ev, &out));
     try std.testing.expectEqualStrings("i", out[1].payload.text_input.slice());
 
-    ev.common = .{ .type = c.SDL_TEXTEDITING };
+    ev = std.mem.zeroes(c.SDL_Event);
+    ev.common.type = c.SDL_EVENT_TEXT_EDITING;
     try std.testing.expectEqual(@as(usize, 0), backend.translate(&ev, &out));
 }
 
@@ -1393,42 +1438,54 @@ test "translation: window state, quit and controller events" {
     var out: [4]platform.Event = undefined;
     var ev = std.mem.zeroes(c.SDL_Event);
 
-    ev.window = .{ .type = c.SDL_WINDOWEVENT, .event = c.SDL_WINDOWEVENT_FOCUS_GAINED };
+    ev.window.type = c.SDL_EVENT_WINDOW_FOCUS_GAINED;
     try std.testing.expectEqual(@as(usize, 1), backend.translate(&ev, &out));
     try std.testing.expectEqual(platform.Event.Kind.focus_gained, std.meta.activeTag(out[0].payload));
-    ev.window.event = c.SDL_WINDOWEVENT_FOCUS_LOST;
+    ev.window.type = c.SDL_EVENT_WINDOW_FOCUS_LOST;
     try std.testing.expectEqual(@as(usize, 1), backend.translate(&ev, &out));
     try std.testing.expectEqual(platform.Event.Kind.focus_lost, std.meta.activeTag(out[0].payload));
     // A size change reports the drawable, which is the area where the renderer presents.
-    ev.window.event = c.SDL_WINDOWEVENT_SIZE_CHANGED;
+    ev.window.type = c.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
     ev.window.data1 = 3;
     ev.window.data2 = 5;
     try std.testing.expectEqual(@as(usize, 1), backend.translate(&ev, &out));
     try std.testing.expectEqual(backend.outputSize().?, out[0].payload.drawable_resized);
     // Window states that the game does not need are dropped, not translated.
-    ev.window.event = c.SDL_WINDOWEVENT_SHOWN;
+    ev.window.type = c.SDL_EVENT_WINDOW_SHOWN;
     try std.testing.expectEqual(@as(usize, 0), backend.translate(&ev, &out));
 
-    ev.common = .{ .type = c.SDL_QUIT };
+    ev = std.mem.zeroes(c.SDL_Event);
+    ev.common.type = c.SDL_EVENT_QUIT;
     try std.testing.expectEqual(@as(usize, 1), backend.translate(&ev, &out));
     try std.testing.expectEqual(platform.Event.Kind.quit, std.meta.activeTag(out[0].payload));
 
-    // SDL's controller button and axis numbers are the project's numbers, so no mapping table is
-    // necessary.
-    ev.cbutton = .{ .type = c.SDL_CONTROLLERBUTTONDOWN, .which = 7, .button = c.SDL_CONTROLLER_BUTTON_Y, .state = c.SDL_PRESSED };
+    // SDL's gamepad button and axis numbers are the project's numbers (SDL3's north the project's
+    // y), so no mapping table is necessary.
+    ev = std.mem.zeroes(c.SDL_Event);
+    ev.gbutton.type = c.SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    ev.gbutton.which = 7;
+    ev.gbutton.button = c.SDL_GAMEPAD_BUTTON_NORTH;
+    ev.gbutton.down = true;
     try std.testing.expectEqual(@as(usize, 1), backend.translate(&ev, &out));
     try std.testing.expectEqual(platform.ControllerButton.y, out[0].payload.controller_button_down.button);
     try std.testing.expectEqual(@as(u32, 7), @backingInt(out[0].payload.controller_button_down.controller));
-    ev.caxis = .{ .type = c.SDL_CONTROLLERAXISMOTION, .which = 7, .axis = c.SDL_CONTROLLER_AXIS_TRIGGERRIGHT, .value = -1234 };
+    ev = std.mem.zeroes(c.SDL_Event);
+    ev.gaxis.type = c.SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    ev.gaxis.which = 7;
+    ev.gaxis.axis = c.SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    ev.gaxis.value = -1234;
     try std.testing.expectEqual(@as(usize, 1), backend.translate(&ev, &out));
     try std.testing.expectEqual(platform.ControllerAxis.trigger_right, out[0].payload.controller_axis.axis);
     try std.testing.expectEqual(@as(i16, -1234), out[0].payload.controller_axis.value);
     // A removal reports the instance id, even when this backend has no open controller.
-    ev.cdevice = .{ .type = c.SDL_CONTROLLERDEVICEREMOVED, .which = 7 };
+    ev = std.mem.zeroes(c.SDL_Event);
+    ev.gdevice.type = c.SDL_EVENT_GAMEPAD_REMOVED;
+    ev.gdevice.which = 7;
     try std.testing.expectEqual(@as(usize, 1), backend.translate(&ev, &out));
     try std.testing.expectEqual(@as(u32, 7), @backingInt(out[0].payload.controller_removed));
     // An addition that SDL cannot open makes no event, not an unusable id.
-    ev.cdevice = .{ .type = c.SDL_CONTROLLERDEVICEADDED, .which = 99 };
+    ev.gdevice.type = c.SDL_EVENT_GAMEPAD_ADDED;
+    ev.gdevice.which = 99;
     try std.testing.expectEqual(@as(usize, 0), backend.translate(&ev, &out));
 }
 
@@ -1441,10 +1498,16 @@ test "a joystick without a gamepad mapping is opened with the generic one" {
     var p = backend.asPlatform();
     const caps = try p.start();
     if (!caps.controllers) return error.SkipZigTest;
-    const index = c.SDL_JoystickAttachVirtual(c.SDL_JOYSTICK_TYPE_UNKNOWN, 3, 10, 0);
-    if (index < 0) return error.SkipZigTest;
-    defer _ = c.SDL_JoystickDetachVirtual(index);
-    try std.testing.expect(c.SDL_IsGameController(index) == 0);
+    var desc = std.mem.zeroes(c.SDL_VirtualJoystickDesc);
+    desc.version = @sizeOf(c.SDL_VirtualJoystickDesc);
+    desc.type = c.SDL_JOYSTICK_TYPE_UNKNOWN;
+    desc.naxes = 3;
+    desc.nbuttons = 10;
+    desc.name = "virtual pad";
+    const instance = c.SDL_AttachVirtualJoystick(&desc);
+    if (instance == 0) return error.SkipZigTest;
+    defer _ = c.SDL_DetachVirtualJoystick(instance);
+    try std.testing.expect(!c.SDL_IsGamepad(instance));
     var out: [8]platform.Event = undefined;
     var added: ?platform.ControllerId = null;
     for (0..4) |_| {
@@ -1459,11 +1522,11 @@ test "a joystick without a gamepad mapping is opened with the generic one" {
     const info = p.controllerInfo(id).?;
     try std.testing.expectEqual(@as(usize, 32), info.model.len);
     try std.testing.expect(info.name.len != 0);
-    const handle = c.SDL_GameControllerFromInstanceID(@bitCast(@backingInt(id))) orelse return error.NotOpened;
-    const joystick = c.SDL_GameControllerGetJoystick(handle).?;
-    _ = c.SDL_JoystickSetVirtualButton(joystick, 9, 1);
-    _ = c.SDL_JoystickSetVirtualAxis(joystick, 0, 32767);
-    c.SDL_JoystickUpdate();
+    const handle = c.SDL_GetGamepadFromID(@backingInt(id)) orelse return error.NotOpened;
+    const joystick = c.SDL_GetGamepadJoystick(handle).?;
+    _ = c.SDL_SetJoystickVirtualButton(joystick, 9, true);
+    _ = c.SDL_SetJoystickVirtualAxis(joystick, 0, 32767);
+    c.SDL_UpdateJoysticks();
     var start = false;
     var across = false;
     for (0..4) |_| {

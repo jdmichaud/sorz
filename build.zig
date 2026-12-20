@@ -28,19 +28,79 @@
 //! and `cpus-check` the whole game played by the two CPUs.
 const std = @import("std");
 
-/// The SDL2 release that the Linux host is built and tested against.
-pub const pinned_sdl_version = "2.32.4";
+/// The SDL release that the SDL host links: the `sdl3` package of build.zig.zon, allyourcodebase's
+/// SDL3 built from source by Zig. Keep it with the package's version.
+pub const sdl_version = "3.4.16";
 
-/// The SDL2 release that a Windows build links: the `sdl2` package of build.zig.zon,
-/// allyourcodebase's SDL2 built from source by Zig. Keep it with the package's version.
-pub const package_sdl_version = "2.32.10";
+/// The glibc that a named Linux target links against when it names no version. Its binary then
+/// runs on that release (2018) and every later one, where Zig would otherwise take its newest
+/// glibc and the binary would run on few systems: a handheld's, say.
+const linux_glibc: std.SemanticVersion = .{ .major = 2, .minor = 28, .patch = 0 };
 
-const SdlLinkage = enum { static, dynamic };
+/// The oldest Linux kernel that a named Linux target runs on when it names none: 4.11 (2017), the
+/// first with `statx`, which Zig's standard library calls directly. Zig's own default is newer,
+/// and its standard library may drop the fallbacks for kernels older than a target's oldest.
+const linux_kernel: std.SemanticVersion = .{ .major = 4, .minor = 11, .patch = 0 };
+
+/// The libxkbcommon that SDL is built for on Linux: 1.7.0. SDL's Wayland driver loads
+/// libxkbcommon at run time and requires the functions of the version that its build names; the
+/// package names 1.13.2, and from 1.10 SDL then requires `xkb_keymap_mod_get_mask`. On a system
+/// with an older libxkbcommon whose programs must use Wayland (ROCKNIX's handhelds), SDL would
+/// have no video. SDL's code is the same for every version from 1.0 to 1.9.
+const linux_xkbcommon: std.SemanticVersion = .{ .major = 1, .minor = 7, .patch = 0 };
+
+/// The processor that a named target's binary needs when it names none (`-Dcpu`): for x86-64,
+/// x86-64-v2 (SSE4.2 and POPCNT, every processor of 2016); for 64-bit ARM, ARMv8.0-A, the level
+/// of the Cortex-A53 that handhelds still use. Null for another processor, which keeps Zig's
+/// baseline.
+fn processorFloor(arch: std.Target.Cpu.Arch) ?*const std.Target.Cpu.Model {
+    return switch (arch) {
+        .x86_64 => &std.Target.x86.cpu.x86_64_v2,
+        .aarch64 => &std.Target.aarch64.cpu.generic,
+        else => null,
+    };
+}
+
+/// `target` with the floors of a named target, each where the target names none: the processor
+/// (`processorFloor`), and for Linux the oldest kernel and, with glibc, the glibc. A native build
+/// keeps the build machine's processor, kernel and glibc: its binary is for that machine alone.
+fn withFloors(b: *std.Build, target: std.Build.ResolvedTarget) std.Build.ResolvedTarget {
+    if (target.query.isNative()) return target;
+    var query = target.query;
+    if (query.cpu_model == .determined_by_arch_os) {
+        if (processorFloor(target.result.cpu.arch)) |model| query.cpu_model = .{ .explicit = model };
+    }
+    if (target.result.os.tag == .linux) {
+        if (query.os_version_min == null) query.os_version_min = .{ .semver = linux_kernel };
+        if (target.result.isGnuLibC() and query.glibc_version == null) {
+            query.abi = target.result.abi;
+            query.glibc_version = linux_glibc;
+        }
+    }
+    return b.resolveTargetQuery(query);
+}
+
+/// Builds SDL for the libxkbcommon `linux_xkbcommon`: sets the version that the `sdl3` package's
+/// build configuration names. A later package whose configuration names no such version stops the
+/// build here, before a binary that fails on a handheld.
+fn pinSdlXkbcommon(sdl_lib: *std.Build.Step.Compile) void {
+    for (sdl_lib.root_module.include_dirs.items) |dir| {
+        if (dir != .config_header_step) continue;
+        const values = &dir.config_header_step.values;
+        const major = values.getPtr("SDL_XKBCOMMON_VERSION_MAJOR") orelse continue;
+        const minor = values.getPtr("SDL_XKBCOMMON_VERSION_MINOR").?;
+        const patch = values.getPtr("SDL_XKBCOMMON_VERSION_PATCH").?;
+        major.* = .{ .int = @intCast(linux_xkbcommon.major) };
+        minor.* = .{ .int = @intCast(linux_xkbcommon.minor) };
+        patch.* = .{ .int = @intCast(linux_xkbcommon.patch) };
+        return;
+    }
+    @panic("pinSdlXkbcommon: the sdl3 package's build configuration names no libxkbcommon");
+}
 
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+    const target = withFloors(b, b.standardTargetOptions(.{}));
     const optimize = b.standardOptimizeOption(.{});
-    const sdl_linkage = b.option(SdlLinkage, "sdl-linkage", "Link the system SDL2 as a static archive or as a shared library (default: static). A Windows build always links its SDL2 statically") orelse .static;
     const rom_path = b.option([]const u8, "rom", "The user's ROM, for the standalone, extract and check steps");
 
     const versions = b.addOptions();
@@ -90,7 +150,7 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    // SDL platform: the only module that links SDL2, and thus libc. It imports `native` for the
+    // SDL platform: the only module that links SDL3, and thus libc. It imports `native` for the
     // asset and save providers of the host, which link nothing.
     const sdl = b.addModule("sdl", .{
         .root_source_file = b.path("src/sdl/root.zig"),
@@ -102,13 +162,19 @@ pub fn build(b: *std.Build) void {
             .{ .name = "native", .module = native },
         },
     });
-    // SDL2's declarations: its own headers, translated (src/sdl/sdl.h), the system's on Linux and
-    // the `sdl2` package's for Windows.
-    const sdl_h = b.addTranslateC(.{ .root_source_file = b.path("src/sdl/sdl.h"), .target = target, .optimize = optimize });
-    if (target.result.os.tag == .windows)
-        linkPackagedSdl(b, sdl, sdl_h, target, versions)
-    else
-        linkSdl(b, sdl, sdl_h, sdl_linkage, versions);
+    // SDL3, built from source by Zig for the target (the `sdl3` package) and linked statically,
+    // on Linux and Windows alike: one pinned release, no system SDL. On Linux the binary links
+    // only libc; SDL loads X11, Wayland, KMS/DRM and the sound servers at run time. SDL is
+    // optimised whatever the game's mode. Its declarations are its own headers, translated
+    // (src/sdl/sdl.h): SDL's include directory, not the package's installed copy of it, which
+    // Zig's directory copy leaves short on an sshfs mount.
+    const sdl_pkg = b.dependency("sdl3", .{ .target = target, .optimize = .ReleaseFast });
+    const sdl_lib = sdl_pkg.artifact("SDL3");
+    if (target.result.os.tag == .linux) pinSdlXkbcommon(sdl_lib);
+    sdl.linkLibrary(sdl_lib);
+    versions.addOption([]const u8, "sdl", sdl_version);
+    const sdl_h = b.addTranslateC(.{ .root_source_file = b.path("src/sdl/sdl.h"), .target = target, .optimize = optimize, .link_libc = true });
+    sdl_h.addIncludePath(sdl_pkg.builder.dependency("sdl", .{}).path("include"));
     sdl.addImport("c", sdl_h.createModule());
 
     const agent_exe = b.addExecutable(.{
@@ -660,7 +726,7 @@ pub fn build(b: *std.Build) void {
         round_check_step.dependOn(&b.addFail("round-check needs -Drom=ROM and -Dremaster=DIR|AGENT").step);
     }
 
-    // Unit tests of every module. The tests of the SDL module link SDL2 as the host does.
+    // Unit tests of every module. The tests of the SDL module link SDL3 as the host does.
     const test_step = b.step("test", "Run the unit tests of every module");
     const unit_modules = [_]*std.Build.Module{ shared, agent, native, sdl, web_parts, extract, similar_module, round_module };
     for (unit_modules) |m| {
@@ -814,9 +880,9 @@ pub fn build(b: *std.Build) void {
         }
     }
 
-    // `all`: every binary of the target and of Windows, and the browser build. The Windows binaries come from a second build for the
-    // Windows target, run by this step alone, into <prefix>/windows: a build of any other step
-    // never asks for the SDL2 package, which only a Windows build fetches.
+    // `all`: every binary of the target and of Windows, and the browser build. The Windows
+    // binaries come from a second build for the Windows target, run by this step alone, into
+    // <prefix>/windows.
     const all_step = b.step("all", "Build and install every binary: the target's, Windows's under <prefix>/windows, and the browser build");
     all_step.dependOn(b.getInstallStep());
     all_step.dependOn(web_step);
@@ -908,70 +974,4 @@ fn builtIn(b: *std.Build, rom: ?[]const u8) *std.Build.Module {
         break :blk header ++ "pub const rom: ?[]const u8 = @embedFile(\"rom.bin\");\n";
     } else header ++ "pub const rom: ?[]const u8 = null;\n";
     return b.createModule(.{ .root_source_file = files.add("built_in.zig", source) });
-}
-
-/// Links SDL2 into `m`, gives `headers` SDL2's include directories, and records the SDL2 version
-/// that pkg-config reports as the `sdl` build option. Static linkage uses the archive that
-/// pkg-config names and the system libraries of its static link line. Those libraries stay
-/// dynamic, because static builds of X11, Wayland or PulseAudio are not practical. Dynamic linkage
-/// uses the shared library.
-fn linkSdl(b: *std.Build, m: *std.Build.Module, headers: *std.Build.Step.TranslateC, linkage: SdlLinkage, versions: *std.Build.Step.Options) void {
-    var code: u8 = 0;
-    const cflags = b.runAllowFail(&.{ "pkg-config", "--cflags-only-I", "sdl2" }, &code, .ignore) catch {
-        std.log.err("SDL2's headers need pkg-config (pkg-config --cflags-only-I sdl2 failed)", .{});
-        std.process.exit(1);
-    };
-    var dirs = std.mem.tokenizeAny(u8, cflags, " \t\r\n");
-    while (dirs.next()) |flag| {
-        if (std.mem.startsWith(u8, flag, "-I")) headers.addSystemIncludePath(.{ .cwd_relative = b.dupe(flag[2..]) });
-    }
-    if (b.runAllowFail(&.{ "pkg-config", "--modversion", "sdl2" }, &code, .ignore)) |out| {
-        const found = std.mem.trim(u8, out, " \t\r\n");
-        versions.addOption([]const u8, "sdl", found);
-    } else |_| {
-        std.log.warn("pkg-config could not report the SDL2 version; the pin ({s}) is checked at run time only", .{pinned_sdl_version});
-        versions.addOption([]const u8, "sdl", "unknown");
-    }
-
-    switch (linkage) {
-        .dynamic => m.linkSystemLibrary("SDL2", .{}),
-        .static => {
-            const libdir_out = b.runAllowFail(&.{ "pkg-config", "--variable=libdir", "sdl2" }, &code, .ignore) catch {
-                std.log.err("static SDL2 linkage needs pkg-config to locate libSDL2.a; use -Dsdl-linkage=dynamic", .{});
-                std.process.exit(1);
-            };
-            const libdir = std.mem.trim(u8, libdir_out, " \t\r\n");
-            m.addObjectFile(.{ .cwd_relative = b.fmt("{s}/libSDL2.a", .{libdir}) });
-            const libs_out = b.runAllowFail(&.{ "pkg-config", "--static", "--libs", "sdl2" }, &code, .ignore) catch {
-                std.log.err("pkg-config --static --libs sdl2 failed; use -Dsdl-linkage=dynamic", .{});
-                std.process.exit(1);
-            };
-            var it = std.mem.tokenizeAny(u8, libs_out, " \t\r\n");
-            while (it.next()) |flag| {
-                if (std.mem.eql(u8, flag, "-lSDL2")) continue;
-                if (std.mem.eql(u8, flag, "-pthread")) continue;
-                if (std.mem.startsWith(u8, flag, "-l")) {
-                    m.linkSystemLibrary(flag[2..], .{ .use_pkg_config = .no });
-                } else if (std.mem.startsWith(u8, flag, "-L")) {
-                    m.addLibraryPath(.{ .cwd_relative = b.dupe(flag[2..]) });
-                }
-            }
-        },
-    }
-}
-
-/// A Windows build: SDL2 compiled from source by Zig for the target (the `sdl2` package), linked
-/// statically with the Windows libraries that it needs, and its headers given to `headers`. The
-/// package is fetched on the first Windows build; Linux builds never fetch it. SDL is optimised
-/// whatever the game's mode, as the system library of a Linux build is.
-fn linkPackagedSdl(b: *std.Build, m: *std.Build.Module, headers: *std.Build.Step.TranslateC, target: std.Build.ResolvedTarget, versions: *std.Build.Step.Options) void {
-    versions.addOption([]const u8, "sdl", package_sdl_version);
-    const dep = b.lazyDependency("sdl2", .{ .target = target, .optimize = .ReleaseFast }) orelse return;
-    m.linkLibrary(dep.artifact("SDL2"));
-    // The include directories that the package compiles SDL with, rather than the library's
-    // installed headers: those are a copy of these directories that skips the entries whose kind
-    // the file system does not report (sshfs, once a directory has been listed), and comes out
-    // empty there (docs/lessons.md).
-    headers.addIncludePath(dep.path("include"));
-    headers.addIncludePath(dep.path("include-pregen"));
 }

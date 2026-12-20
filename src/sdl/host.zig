@@ -102,7 +102,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Envir
 
     var ver_buf: [32]u8 = undefined;
     const check = version.checkVersion(&ver_buf);
-    std.log.info("SDL2 {s} linked (pinned {s})", .{ check.linked, check.pinned });
+    std.log.info("SDL {s} linked (pinned {s})", .{ check.linked, check.pinned });
 
     // The providers: the save directory, the configuration's, and the game directory of the positional argument. They
     // outlive the game and the backend, which only borrow their interfaces.

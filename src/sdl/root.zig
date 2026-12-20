@@ -1,4 +1,4 @@
-//! The SDL platform module, of Linux and Windows: the only code that links SDL2.
+//! The SDL platform module, of Linux and Windows: the only code that links SDL3.
 const std = @import("std");
 const sorz = @import("sorz");
 pub const c = @import("c");
@@ -11,11 +11,13 @@ test {
     std.testing.refAllDecls(@This());
 }
 
-/// The linked SDL2 release, as "major.minor.patch".
+/// The linked SDL release, as "major.minor.patch".
 pub fn linkedVersion(buf: []u8) []const u8 {
-    var v: c.SDL_version = undefined;
-    c.SDL_GetVersion(&v);
-    return std.fmt.bufPrint(buf, "{d}.{d}.{d}", .{ v.major, v.minor, v.patch }) catch unreachable;
+    const v = c.SDL_GetVersion();
+    const major = @divTrunc(v, 1_000_000);
+    const minor = @mod(@divTrunc(v, 1000), 1000);
+    const patch = @mod(v, 1000);
+    return std.fmt.bufPrint(buf, "{d}.{d}.{d}", .{ major, minor, patch }) catch unreachable;
 }
 
 pub const VersionCheck = struct {
@@ -24,19 +26,20 @@ pub const VersionCheck = struct {
     matches: bool,
 };
 
-/// Compares the linked SDL2 release with the release that build.zig recorded: the one that
-/// pkg-config reported on Linux, the `sdl2` package's on Windows.
+/// Compares the linked SDL release with the release that build.zig recorded, the `sdl3` package's:
+/// they differ only if the package and build.zig's `sdl_version` fall out of step.
 pub fn checkVersion(buf: []u8) VersionCheck {
     const linked = linkedVersion(buf);
     return .{ .linked = linked, .pinned = sorz.version.sdl, .matches = std.mem.eql(u8, linked, sorz.version.sdl) };
 }
 
-test "the linked library is an SDL 2 release" {
+test "the linked library is the pinned SDL 3 release" {
     var buf: [32]u8 = undefined;
-    try std.testing.expect(std.mem.startsWith(u8, linkedVersion(&buf), "2."));
+    try std.testing.expect(checkVersion(&buf).matches);
+    try std.testing.expect(std.mem.startsWith(u8, linkedVersion(&buf), "3."));
 }
 
 test "SDL initialises and shuts down without a display" {
-    try std.testing.expectEqual(@as(c_int, 0), c.SDL_Init(0));
+    try std.testing.expect(c.SDL_Init(0));
     c.SDL_Quit();
 }
