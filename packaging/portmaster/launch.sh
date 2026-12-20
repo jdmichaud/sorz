@@ -47,8 +47,9 @@ if [ -z "$rom" ]; then
   exit 1
 fi
 
-# The game keeps its settings and its replays in sorz/conf, with the port.
-mkdir -p "$GAMEDIR/conf"
+# The game keeps its settings and its replays in sorz/conf/sorz, with the port. They are given to
+# it by its options and not by XDG_CONFIG_HOME, which the sound server's client would read too.
+mkdir -p "$GAMEDIR/conf/sorz/saves"
 
 # Undoes what follows when the script ends, however it ends.
 gptokeyb_pid=""
@@ -89,7 +90,7 @@ gptokeyb_pid=$!
 if type pm_platform_helper > /dev/null 2>&1; then
   pm_platform_helper "$GAMEDIR/sorz"
 fi
-XDG_DATA_HOME="$GAMEDIR/conf" XDG_CONFIG_HOME="$GAMEDIR/conf" ./sorz --fullscreen "$rom"
+./sorz --fullscreen --config "$GAMEDIR/conf/sorz" --saves "$GAMEDIR/conf/sorz/saves" "$rom"
 status=$?
 if type pm_finish > /dev/null 2>&1; then
   pm_finish
