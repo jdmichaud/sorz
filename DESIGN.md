@@ -59,7 +59,7 @@ errors, memory ownership, asynchronous operations and the frame format explicit.
 - **Each executable is self-contained.** At run time it reads only the user's copy of the game's
   files, its settings and its saves. Nothing it needs is installed beside it, and no option points
   it at such files.
-- **Few dependencies.** Zig and SDL2 for the native game; nothing beyond the browser for the
+- **Few dependencies.** Zig and SDL3 for the native game; nothing beyond the browser for the
   browser build. **Static linking where practical** (section 8).
 - **Linux/SDL first, the agent host alongside.** The headless agent host drives the same game
   without a window. Windows and the browser follow on the same shared code.
@@ -287,7 +287,7 @@ pacer otherwise: a loop that presents nothing must not spin.
 
 The host captures the pointer when the game reads relative motion, with a key chord that releases
 it. On Windows it is a console program, so that its command-line options and messages stay
-usable, and it declares itself DPI-aware (section 8).
+usable, and SDL3 makes it DPI-aware (section 8).
 
 ### 5.3 The browser build
 
@@ -399,18 +399,21 @@ The toolchain is pinned (`build.zig.zon`, `build.zig`). The modules, and what ea
   providers.
 - `agent`, nothing: the agent backend and host.
 - `native`, nothing: host I/O: the directory source and storage, and the command line.
-- `sdl`, libc and SDL2: the SDL backend and host.
+- `sdl`, libc and SDL3: the SDL backend and host.
 
-- **Linux.** SDL2 is linked from its static archive; the system libraries it needs (X11, Wayland,
-  PulseAudio, ALSA) stay dynamic because they have no practical static builds. A build option
-  links the shared SDL2 instead.
+SDL3 comes from a Zig package (a build of SDL3 by Zig, pinned in `build.zig.zon`), compiled from
+source and linked statically on every native target.
+
+- **Linux.** A named target is built for the oldest systems it allows: the generic processor of
+  its family, glibc 2.28 and Linux 4.11, with SDL built for libxkbcommon 1.7. The SDL host links
+  only glibc's libraries; SDL loads the system's X11, Wayland, KMS/DRM, PulseAudio and ALSA at
+  run time, since they have no practical static builds. The same binary runs on the desktop and
+  on Linux handhelds, packaged for PortMaster (`zig build portmaster`).
 - **The agent host** links nothing but the Zig standard library; built for a musl target it is a
   fully static binary. The `verify` step checks that it has no SDL dependency.
-- **Windows.** `-Dtarget=x86_64-windows-gnu`, which needs nothing from Windows to build. SDL2 comes
-  from a Zig package (a build of SDL2 by Zig, added with `zig fetch` as a lazy dependency), is
-  compiled from source and linked statically: the executables import only Windows' own libraries
-  and the Universal C runtime. The SDL host is a console program and declares per-monitor DPI
-  awareness through SDL's hint.
+- **Windows.** `-Dtarget=x86_64-windows-gnu`, which needs nothing from Windows to build. The
+  executables import only Windows' own libraries and the Universal C runtime. The SDL host is a
+  console program, per-monitor DPI-aware through SDL3.
 - **The browser.** `wasm32-freestanding`, imported memory, no compiler-rt, imported symbols for the
   host functions, no entry point (section 5.3).
 
