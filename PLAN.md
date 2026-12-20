@@ -990,7 +990,7 @@ machine in network play; CPUs in the free places and several local players a mac
   - Gate: the generated units pass `systemd-analyze verify`; the four commands as a user: the
     relay serves its page and the game's files and relays pages' messages under its unit, with
     its sandbox on; the four commands with `--system` on a machine with systemd, as root.
-- [ ] **65 — The SDL host on SDL3** — Depends: none.
+- [x] **65 — The SDL host on SDL3** — Depends: none.
   - SDL2 gives way to SDL3 (the user, 2026-12-20: the CRT shaders and the handhelds need it).
     SDL3 comes from source, built by Zig (the `sdl3` package that ffnyz pins), and is linked
     statically on Linux and Windows alike: no system SDL. On Linux the binary links only libc;
@@ -1001,6 +1001,13 @@ machine in network play; CPUs in the free places and several local players a mac
     overlay, the replays' controls.
   - Gate: zig build test; verify; the Windows build (`all`); the game played on the Linux
     desktop (keys, a gamepad, sound, full screen) as before; the browser build unchanged.
+  - [x] Checked 2026-12-20: zig build test (the SDL module's 22 tests, the virtual pad's
+    included); verify; zig build all (the Windows programs among them); the user played it on
+    the Linux desktop ("it works"), and on the ROCKNIX H700 (item 66: full screen, the sound,
+    the built-in pad); the browser build of this commit against the one before SDL3, from the
+    same folder: the same size, 32 bytes apart, all in the name of the build options' file in
+    the debug information (the options hold the SDL version, which the wasm does not use).
+    Not run: Windows itself.
 - [x] **66 — sorz on PortMaster** — Depends: 65.
   - The SDL host packaged for PortMaster, the launcher of games on Linux handhelds (aarch64:
     ROCKNIX and the other custom firmwares), and listed in the handheld-ports catalogue (its
