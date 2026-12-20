@@ -1,0 +1,33 @@
+# On a version tag, such as v1.2.0, builds the PortMaster package and publishes it as the tag's
+# release. A tag with a suffix, such as v1.2.0-rc.1, makes a prerelease, which GitHub never shows
+# as the latest release: catalogues that take the latest release's zip skip it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Installs the Zig release named by build.zig.zon's minimum_zig_version and keeps Zig's
+      # cache, packages included, between runs.
+      - uses: mlugg/setup-zig@v2
+        with:
+          cache-key: portmaster
+      - name: Build the PortMaster package
+        run: zig build portmaster -Dtarget=aarch64-linux-gnu -Doptimize=ReleaseFast
+      - name: Publish the release
+        run: |
+          prerelease=""
+          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$TAG" zig-out/portmaster/sorz.zip \
+            --title "$TAG" --verify-tag $prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
