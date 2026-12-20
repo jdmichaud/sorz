@@ -45,6 +45,6 @@ of `build.zig`.
 
 ## License
 
-None yet: all rights reserved. The YM2612 emulation (`src/shared/audio/chips/ym2612.zig`) is a
+MIT (`LICENSE`). The YM2612 emulation (`src/shared/audio/chips/ym2612.zig`) is a
 port of ymfm, under the BSD 3-Clause License; its notice is in that file. Streets of Rage belongs
 to Sega, and none of its files are in this repository.
