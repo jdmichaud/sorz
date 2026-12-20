@@ -1001,7 +1001,7 @@ machine in network play; CPUs in the free places and several local players a mac
     overlay, the replays' controls.
   - Gate: zig build test; verify; the Windows build (`all`); the game played on the Linux
     desktop (keys, a gamepad, sound, full screen) as before; the browser build unchanged.
-- [ ] **66 — sorz on PortMaster** — Depends: 65.
+- [x] **66 — sorz on PortMaster** — Depends: 65.
   - The SDL host packaged for PortMaster, the launcher of games on Linux handhelds (aarch64:
     ROCKNIX and the other custom firmwares), and listed in the handheld-ports catalogue (its
     PORTING.md). `zig build portmaster -Dtarget=aarch64-linux-gnu` writes `sorz.zip`: the launch
@@ -1013,6 +1013,14 @@ machine in network play; CPUs in the free places and several local players a mac
     glibc 2.28 at most and links only glibc's libraries; installed on a ROCKNIX handheld (H700)
     and played: the picture full screen, the sound, the built-in pad, Select+Start ends it, the
     settings kept.
+  - [x] Checked 2026-12-20: `zig build portmaster -Dtarget=aarch64-linux-gnu
+    -Doptimize=ReleaseFast` gives a 3.7 MB zip of 9 entries, the launcher and the program
+    executable; port.json says aarch64 and glibc 2.28; the program needs GLIBC_2.28 at most and
+    libc, libm, libpthread and libdl only; make_ports_json.py accepts it. On the ROCKNIX H700
+    (720x480), installed by PortMaster from autoinstall and started from Ports: SDL 3.4.16 on
+    OpenGL, display-paced, the picture full screen, the sound effects heard, the D-pad and the
+    buttons through the menus and the settings screen, Select+Start back to Ports, the volume
+    changed and kept at the next start. Item 65's desktop play is still to come.
 
 ## Standing rule
 
