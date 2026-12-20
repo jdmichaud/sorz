@@ -990,6 +990,29 @@ machine in network play; CPUs in the free places and several local players a mac
   - Gate: the generated units pass `systemd-analyze verify`; the four commands as a user: the
     relay serves its page and the game's files and relays pages' messages under its unit, with
     its sandbox on; the four commands with `--system` on a machine with systemd, as root.
+- [ ] **65 — The SDL host on SDL3** — Depends: none.
+  - SDL2 gives way to SDL3 (the user, 2026-12-20: the CRT shaders and the handhelds need it).
+    SDL3 comes from source, built by Zig (the `sdl3` package that ffnyz pins), and is linked
+    statically on Linux and Windows alike: no system SDL. On Linux the binary links only libc;
+    SDL loads X11, Wayland, KMS/DRM and the sound servers at run time, built for libxkbcommon 1.7
+    (ROCKNIX's Wayland needs no newer). A named target gets floors: the generic processor of its
+    family, glibc 2.28 and Linux 4.11. The host does what it did: the window, full screen and the
+    letterbox, the pacing, the sound, the keys, the gamepads and their coming and going, the
+    overlay, the replays' controls.
+  - Gate: zig build test; verify; the Windows build (`all`); the game played on the Linux
+    desktop (keys, a gamepad, sound, full screen) as before; the browser build unchanged.
+- [ ] **66 — sorz on PortMaster** — Depends: 65.
+  - The SDL host packaged for PortMaster, the launcher of games on Linux handhelds (aarch64:
+    ROCKNIX and the other custom firmwares), and listed in the handheld-ports catalogue (its
+    PORTING.md). `zig build portmaster -Dtarget=aarch64-linux-gnu` writes `sorz.zip`: the launch
+    script, port.json, the player's README, gameinfo.xml, gamedata/README.txt (the player's ROM
+    goes in gamedata), the program, and the licences of sorz (MIT, as ffnyz), ymfm and SDL. The
+    game runs full screen and keeps its files in the port's folder. A workflow publishes the zip
+    as a version tag's release.
+  - Gate: the zip's layout and the catalogue's check (`make_ports_json.py`); the program needs
+    glibc 2.28 at most and links only glibc's libraries; installed on a ROCKNIX handheld (H700)
+    and played: the picture full screen, the sound, the built-in pad, Select+Start ends it, the
+    settings kept.
 
 ## Standing rule
 
