@@ -35,6 +35,7 @@ pub const usage_options =
     \\  --help, -h           show this help
     \\  --scale N            window scale, 1 to 64, for this run (default: the settings',
     \\                       3 at first)
+    \\  --fullscreen         the whole display for this run (default: the settings')
     \\  --no-vsync           do not ask for display-paced presentation
     \\  --software           force SDL's software renderer
     \\  --event-log SECONDS  write every polled event to standard output as one JSON line
@@ -72,6 +73,8 @@ pub const usage = usage_head ++ usage_options;
 pub const Options = struct {
     help: bool = false,
     scale: ?u32 = null,
+    /// `--fullscreen`: the whole display for this run, whatever the settings say.
+    fullscreen: bool = false,
     /// `--no-vsync` sets it to false.
     vsync: ?bool = null,
     software: bool = false,
@@ -173,9 +176,9 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Envir
         backend.transport = net_side.transport.transport();
         try game.startNetplay(net_options);
     }
-    // The window's mode from the settings (DESIGN.md 7); `--scale` wins for this run, until the
-    // player changes the window's settings.
-    var window: WindowMode = .init(game.settings.window, options.scale);
+    // The window's mode from the settings (DESIGN.md 7); `--scale` and `--fullscreen` win for
+    // this run, until the player changes the window's settings.
+    var window: WindowMode = .init(game.settings.window, options.scale, options.fullscreen);
     backend.setWindowMode(window.mode.scale, window.mode.fullscreen);
     std.log.info("settings: {s}, window scale {d}{s}, settings key {s}", .{
         if (game.notice != .none) "damaged, see above" else if (game.loads_done != 0) "kept" else "the defaults",
@@ -276,6 +279,8 @@ pub fn parseArgs(iter: anytype) ArgError!Options {
             const scale = std.fmt.parseInt(u32, value, 10) catch return error.BadArguments;
             if (scale == 0 or scale > SdlBackend.max_window_scale) return error.BadArguments;
             options.scale = scale;
+        } else if (std.mem.eql(u8, arg, "--fullscreen")) {
+            options.fullscreen = true;
         } else if (std.mem.eql(u8, arg, "--no-vsync")) {
             options.vsync = false;
         } else if (std.mem.eql(u8, arg, "--software")) {
@@ -325,9 +330,9 @@ const SliceArgs = struct {
     }
 };
 
-/// The window's mode, from the settings and `--scale`: the option wins for the run until the
-/// player changes the window's settings on the settings screen, and leaving the screen without
-/// saving goes back to the mode it opened with, the option's included.
+/// The window's mode, from the settings, `--scale` and `--fullscreen`: an option wins for the run
+/// until the player changes the window's settings on the settings screen, and leaving the screen
+/// without saving goes back to the mode it opened with, the options' included.
 pub const WindowMode = struct {
     pub const Mode = struct { scale: u32, fullscreen: bool };
     const Window = sorz.settings.Settings.Window;
@@ -338,8 +343,8 @@ pub const WindowMode = struct {
     /// The window's settings and the mode when the settings screen opened.
     opened: ?struct { window: Window, mode: Mode } = null,
 
-    pub fn init(window: Window, scale_option: ?u32) WindowMode {
-        return .{ .window = window, .mode = .{ .scale = scale_option orelse window.scale, .fullscreen = window.fullscreen } };
+    pub fn init(window: Window, scale_option: ?u32, fullscreen_option: bool) WindowMode {
+        return .{ .window = window, .mode = .{ .scale = scale_option orelse window.scale, .fullscreen = fullscreen_option or window.fullscreen } };
     }
 
     /// After an update, with the settings' window and whether the screen is open: the mode to
@@ -365,8 +370,10 @@ pub const WindowMode = struct {
 
 test "the window follows the settings; leaving the screen without saving gives back its mode" {
     const record: WindowMode.Window = .{ .scale = 3, .fullscreen = false };
+    // `--fullscreen` wins over the record's window.
+    try std.testing.expectEqual(WindowMode.Mode{ .scale = 3, .fullscreen = true }, WindowMode.init(record, null, true).mode);
     // `--scale 2` wins over the record's 3 until the screen changes the window.
-    var w: WindowMode = .init(record, 2);
+    var w: WindowMode = .init(record, 2, false);
     try std.testing.expectEqual(WindowMode.Mode{ .scale = 2, .fullscreen = false }, w.mode);
     try std.testing.expectEqual(@as(?WindowMode.Mode, null), w.follow(record, false));
     try std.testing.expectEqual(@as(?WindowMode.Mode, null), w.follow(record, true));
@@ -389,8 +396,9 @@ test "the host options are parsed, bounded and defaulted" {
     try std.testing.expectEqual(@as(?bool, null), defaults.vsync);
     try std.testing.expectEqual(@as(?u64, null), defaults.deadlineNs());
 
-    const all = try parseArgs(SliceArgs{ .items = &.{ "sorz", "--scale", "2", "--no-vsync", "--software", "--event-log", "1.5", "--run-for", "1", "game", "--saves", "saves" } });
+    const all = try parseArgs(SliceArgs{ .items = &.{ "sorz", "--scale", "2", "--fullscreen", "--no-vsync", "--software", "--event-log", "1.5", "--run-for", "1", "game", "--saves", "saves" } });
     try std.testing.expectEqual(@as(?u32, 2), all.scale);
+    try std.testing.expect(all.fullscreen and !defaults.fullscreen);
     try std.testing.expectEqual(@as(?bool, false), all.vsync);
     try std.testing.expect(all.software);
     try std.testing.expectEqual(@as(?u64, 1_000_000_000), all.deadlineNs());
