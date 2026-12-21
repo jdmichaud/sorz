@@ -29,7 +29,8 @@
 //!       "rules": { "lives": 3, "continues": 3, "friendly_hit": true },
 //!       "name": "BOB",
 //!       "network_stats": false,
-//!       "controller_overlay": false
+//!       "controller_overlay": false,
+//!       "join_address": "192.168.1.97:8000"
 //!     }
 //!
 //! Keys are named as `platform.Key` names them (the agent host's `--key` names), "none" for no key,
@@ -39,7 +40,9 @@
 //! (the frame's, and network play's in a session's rounds: overlay.zig), named from when they were
 //! network play's alone, so that the records written read; `controller_overlay`, whether the
 //! controller overlay shows (controller_overlay.zig), added after the version's other fields: a
-//! record without it reads, the overlay off, and nothing is told.
+//! record without it reads, the overlay off, and nothing is told; `join_address`, the address
+//! NETWORK PLAY's JOIN A GAME joined last (an IPv4 address and a port), added after it the same
+//! way.
 //!
 //! A record of another version (an older game's) is not read: `load` writes the defaults over it,
 //! and nothing is told (the user, 2026-10-08).
@@ -88,11 +91,42 @@ pub const Settings = struct {
     /// The controller overlay shows over the picture (DESIGN.md 10.8); its row and F4
     /// (`controller_overlay_key`) turn it on and off.
     controller_overlay: bool = false,
+    /// The address NETWORK PLAY's JOIN A GAME joined last, shown there next time (DESIGN.md 9).
+    join_address: JoinAddress = .{},
 
     /// Whether the player gave a name.
     pub fn named(self: *const Settings) bool {
         return self.name[0] != ' ';
     }
+
+    /// An IPv4 address and a port.
+    pub const JoinAddress = struct {
+        ip: [4]u8 = .{ 192, 168, 1, 1 },
+        port: u16 = 8000,
+
+        /// `192.168.1.97:8000` read; null for anything else (a port of 0 among it).
+        pub fn parse(written: []const u8) ?JoinAddress {
+            const colon = std.mem.lastIndexOfScalar(u8, written, ':') orelse return null;
+            var a: JoinAddress = .{};
+            var parts = std.mem.splitScalar(u8, written[0..colon], '.');
+            for (&a.ip) |*b| b.* = std.fmt.parseInt(u8, parts.next() orelse return null, 10) catch return null;
+            if (parts.next() != null) return null;
+            a.port = std.fmt.parseInt(u16, written[colon + 1 ..], 10) catch return null;
+            if (a.port == 0) return null;
+            return a;
+        }
+
+        /// `192.168.1.97:8000`, in `buf`.
+        pub fn text(self: JoinAddress, buf: *[21]u8) []const u8 {
+            return std.fmt.bufPrint(buf, "{d}.{d}.{d}.{d}:{d}", .{ self.ip[0], self.ip[1], self.ip[2], self.ip[3], self.port }) catch unreachable;
+        }
+
+        /// The URL a client connects to, in `buf`.
+        pub fn url(self: JoinAddress, buf: *[26]u8) []const u8 {
+            var t: [21]u8 = undefined;
+            return std.fmt.bufPrint(buf, "ws://{s}", .{self.text(&t)}) catch unreachable;
+        }
+    };
 
     pub const Sound = struct {
         /// 0 to 100, in percent of the game's own level.
@@ -267,7 +301,7 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, report: *Report) Setting
     }
     var s: Settings = .{};
     const r: Reader = .{ .report = report };
-    r.unknown(root, &.{ "version", "players", "gamepads", "settings_key", "sound", "window", "rules", "name", "network_stats", "controller_overlay" }, "");
+    r.unknown(root, &.{ "version", "players", "gamepads", "settings_key", "sound", "window", "rules", "name", "network_stats", "controller_overlay", "join_address" }, "");
 
     // The gamepads known, then the players (a player's gamepad among them), then one key for one
     // setting.
@@ -346,6 +380,10 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, report: *Report) Setting
     // Added after the version's other fields: a record without it reads, the overlay off.
     if (root.get("controller_overlay") != null) {
         if (r.boolean(root, "controller_overlay", "controller_overlay")) |b| s.controller_overlay = b;
+    }
+    // Added after it the same way: a record without it reads, the default address.
+    if (root.get("join_address")) |j| {
+        if (if (j == .string) Settings.JoinAddress.parse(j.string) else null) |a| s.join_address = a else report.add("join_address", "not an address and a port, as 192.168.1.97:8000");
     }
     return s;
 }
@@ -536,7 +574,9 @@ pub fn write(s: *const Settings, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("  \"rules\": {{ \"lives\": {d}, \"continues\": {d}, \"friendly_hit\": {} }},\n", .{ s.rules.lives, s.rules.continues, s.rules.friendly_hit });
     try w.print("  \"name\": \"{s}\",\n", .{if (s.named()) &s.name else ""});
     try w.print("  \"network_stats\": {},\n", .{s.stats});
-    try w.print("  \"controller_overlay\": {}\n}}\n", .{s.controller_overlay});
+    var join_buf: [21]u8 = undefined;
+    try w.print("  \"controller_overlay\": {},\n", .{s.controller_overlay});
+    try w.print("  \"join_address\": \"{s}\"\n}}\n", .{s.join_address.text(&join_buf)});
 }
 
 fn keyName(k: platform.Key) []const u8 {
@@ -676,7 +716,7 @@ test "a record written before the controller overlay reads whole, the overlay of
     var s: Settings = .{ .stats = true };
     s.sound.volume = 30;
     const text = encode(&s, &buf);
-    try testing.expect(std.mem.endsWith(u8, text, "\"network_stats\": true,\n  \"controller_overlay\": false\n}\n"));
+    try testing.expect(std.mem.endsWith(u8, text, "\"network_stats\": true,\n  \"controller_overlay\": false,\n  \"join_address\": \"192.168.1.1:8000\"\n}\n"));
     // Its form before the field: the stats last.
     var old_buf: [max_written]u8 = undefined;
     const cut = std.mem.indexOf(u8, text, ",\n  \"controller_overlay\"").?;
@@ -695,6 +735,26 @@ test "a record written before the controller overlay reads whole, the overlay of
     try testing.expect(!bindable(.f4) and !s.bindKey(.settings, .f4));
     // F5 is the replay's.
     try testing.expect(!bindable(.f5) and !s.bindKey(.{ .player = .{ .player = 0, .button = .a } }, .f5));
+}
+
+test "the address joined last: kept, read back; a record without it reads; a bad one is damaged" {
+    var report: Report = .{};
+    var buf: [max_written]u8 = undefined;
+    var s: Settings = .{};
+    s.join_address = .{ .ip = .{ 10, 0, 0, 254 }, .port = 65535 };
+    const text = encode(&s, &buf);
+    try testing.expectEqual(s.join_address, reread(text, &report).join_address);
+    try testing.expect(report.ok());
+    var old_buf: [max_written]u8 = undefined;
+    const cut = std.mem.indexOf(u8, text, ",\n  \"join_address\"").?;
+    const old = std.fmt.bufPrint(&old_buf, "{s}\n}}\n", .{text[0..cut]}) catch unreachable;
+    try testing.expectEqual(Settings.JoinAddress{}, reread(old, &report).join_address);
+    try testing.expect(report.ok());
+    for ([_][]const u8{ "1.2.3:80", "1.2.3.4.5:80", "1.2.3.256:80", "1.2.3.4:0", "1.2.3.4", "" }) |bad| {
+        const t = std.fmt.bufPrint(&old_buf, "{s},\n  \"join_address\": \"{s}\"\n}}\n", .{ text[0..cut], bad }) catch unreachable;
+        try testing.expectEqual(Settings.JoinAddress{}, reread(t, &report).join_address);
+        try testing.expect(!report.ok());
+    }
 }
 
 test "a damaged field gives its default and the rest is kept" {
