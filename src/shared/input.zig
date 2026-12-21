@@ -14,9 +14,12 @@
 //! they come, and its buttons for A, B, C and start are its model's (X, A, B and start at first;
 //! the d-pad or left stick its directions); a player keeps the label of its gamepad. A gamepad that
 //! comes goes to player 1 when player 1 is on the keyboard and no player has it; a player whose
-//! gamepad is not connected plays with its keys. A gamepad one player takes goes from the player
-//! that had it, who goes back to the keyboard. Autofire holds and lets go the attack button in
-//! turn while the player holds it.
+//! gamepad is not connected plays with its keys meanwhile, and a button pressed on a gamepad that
+//! no player has gives it to the first such player, for good (INPUT CONFIGURATION gives the other
+//! back): a press, not its coming, so that the order in which gamepads come, a built-in one first
+//! and the others later, changes nothing. A gamepad one player takes goes from the player that had
+//! it, who goes back to the keyboard. Autofire holds and lets go the attack button in turn while
+//! the player holds it.
 //!
 //! A machine with one player (network play, where each machine has its player, and the browser
 //! page always) has player 1 alone: network play sends its pad. The other players' keys and
@@ -300,6 +303,21 @@ pub const Layout = struct {
         return true;
     }
 
+    /// A button pressed on gamepad `label`, the gamepads of `connected` labels there, on a
+    /// machine whose first `players` players play here. When no player has it, the first of them
+    /// whose gamepad is not connected takes it, for good: a handheld or a couch has no keyboard
+    /// to play with meanwhile. Returns the player that took it.
+    pub fn claim(self: *Layout, label: u16, connected: []const ?u16, players: usize) ?u8 {
+        for (self.players) |p| if (p.gamepad == label) return null;
+        for (self.players[0..players], 0..) |*p, i| {
+            const g = p.gamepad orelse continue;
+            if (std.mem.indexOfScalar(?u16, connected, g) != null) continue;
+            p.gamepad = label;
+            return @intCast(i);
+        }
+        return null;
+    }
+
     /// Player `p` takes the gamepad labelled `g` (null: the keyboard); a player that had it goes
     /// to the keyboard.
     pub fn assign(self: *Layout, p: usize, g: ?u16) void {
@@ -342,6 +360,8 @@ pub const Controls = struct {
     /// (newly down) since the last sample, counted apart from the reads' presses, so that sampling
     /// never changes what the game reads.
     shown_presses: [max_players]u8 = @splat(0),
+    /// A gamepad a player took with a press, not yet given to the game (`takeClaim`).
+    claimed: ?Claim = null,
 
     /// The most presses a button keeps counted between two reads.
     const most_presses = 4;
@@ -416,6 +436,15 @@ pub const Controls = struct {
 
     /// What `add` did: the gamepad's label, and whether it was not known before.
     pub const Added = struct { label: u16, new: bool };
+
+    /// A gamepad a player took with a press (`Layout.claim`): the player and the gamepad's label.
+    pub const Claim = struct { player: u8, label: u16 };
+
+    /// The claim made since `takeClaim` last gave one, for the game to keep in the settings.
+    pub fn takeClaim(self: *Controls) ?Claim {
+        defer self.claimed = null;
+        return self.claimed;
+    }
 
     /// Gamepad `id` came, as the platform names it (`info`): it takes the first free place and
     /// the label of the gamepad of its model known (`Layout.identify`); player 1 takes it when it
@@ -559,10 +588,18 @@ pub const Controls = struct {
         return null;
     }
 
+    /// A gamepad's button. On a gamepad that no player has, a press gives it to a player whose
+    /// own is not connected (`Layout.claim`), and the press plays for that player.
     fn controllerButton(self: *Controls, e: platform.Event.ControllerButtonEvent, down: bool) bool {
         const slot = self.slotOf(e.controller) orelse return false;
-        _ = self.playerOfSlot(slot) orelse return false;
-        const button = self.layout.buttonOf(self.labels[slot].?, e.button) orelse return false;
+        const label = self.labels[slot].?;
+        if (self.playerOfSlot(slot) == null) {
+            if (!down) return false;
+            const p = self.layout.claim(label, &self.labels, self.local()) orelse return false;
+            self.keys[p] = 0;
+            self.claimed = .{ .player = p, .label = label };
+        }
+        const button = self.layout.buttonOf(label, e.button) orelse return false;
         set(&self.pad_buttons[slot], button, down);
         return true;
     }
@@ -672,6 +709,82 @@ test "gamepads known by their model: back after a restart, identical ones in ord
     // GAMEPAD 3 forgotten: its label free for the next new one.
     r.layout.forget(3);
     try std.testing.expectEqual(@as(u16, 3), r.add(b, named("other")).?.label);
+}
+
+test "a gamepad for a player whose own is missing: taken with a press, for good, in the players' order" {
+    // The record of an earlier run: player 1 on a 6B, player 2 on an 8BitDo.
+    var record: Layout = .{};
+    _ = record.identify("6B", "6B", &.{});
+    _ = record.identify("8BitDo", "8BitDo", &.{});
+    record.assign(0, 1);
+    record.assign(1, 2);
+    const builtin: platform.ControllerId = @fromBackingInt(@intCast(3));
+    const six: platform.ControllerId = @fromBackingInt(@intCast(4));
+    const eight: platform.ControllerId = @fromBackingInt(@intCast(5));
+    const down = struct {
+        fn f(c: *Controls, id: platform.ControllerId, b: platform.ControllerButton) bool {
+            return c.handle(.{ .time_ns = 0, .payload = .{ .controller_button_down = .{ .controller = id, .button = b } } });
+        }
+    }.f;
+
+    // A handheld's own gamepad first, the 6B and the 8BitDo after: their coming changes nothing,
+    // whatever their order.
+    var c: Controls = .{ .layout = record };
+    try std.testing.expectEqual(Controls.Added{ .label = 3, .new = true }, c.add(builtin, named("H700")).?);
+    _ = c.add(six, named("6B"));
+    _ = c.add(eight, named("8BitDo"));
+    try std.testing.expectEqual([2]?u16{ 1, 2 }, [2]?u16{ c.layout.players[0].gamepad, c.layout.players[1].gamepad });
+    // Each player's own plays it; a press on the built-in one, with no player waiting, nothing.
+    try std.testing.expect(!down(&c, builtin, .start));
+    try std.testing.expectEqual(@as(?Controls.Claim, null), c.takeClaim());
+    try std.testing.expect(down(&c, six, .start) and c.pads().pad1.start);
+
+    // The 6B and the 8BitDo away: the keys play until a press on the built-in gamepad gives it
+    // to player 1, for good, the press with it; a second gamepad's press, to player 2.
+    var d: Controls = .{ .layout = record };
+    _ = d.add(builtin, named("H700"));
+    _ = d.handle(.{ .time_ns = 0, .payload = .{ .key_down = .{ .key = .x } } });
+    try std.testing.expect(d.pads().pad1.b);
+    // A release, or the stick, gives nothing.
+    try std.testing.expect(!d.handle(.{ .time_ns = 0, .payload = .{ .controller_button_up = .{ .controller = builtin, .button = .start } } }));
+    _ = d.handle(.{ .time_ns = 0, .payload = .{ .controller_axis = .{ .controller = builtin, .axis = .left_x, .value = 32767 } } });
+    try std.testing.expectEqual(@as(?u16, 1), d.layout.players[0].gamepad);
+    try std.testing.expect(down(&d, builtin, .start));
+    try std.testing.expectEqual(Controls.Claim{ .player = 0, .label = 3 }, d.takeClaim().?);
+    try std.testing.expectEqual(@as(?Controls.Claim, null), d.takeClaim());
+    try std.testing.expect(d.pads().pad1.start and !d.pads().pad1.b and !d.uses(.x));
+    const other: platform.ControllerId = @fromBackingInt(@intCast(6));
+    _ = d.add(other, named("other"));
+    try std.testing.expect(down(&d, other, .a));
+    try std.testing.expectEqual(Controls.Claim{ .player = 1, .label = 4 }, d.takeClaim().?);
+    try std.testing.expect(d.pads().pad2.b);
+    // The 6B back: GAMEPAD 1, which no player has now and no player waits for: it plays no one
+    // (INPUT CONFIGURATION gives it back).
+    try std.testing.expectEqual(Controls.Added{ .label = 1, .new = false }, d.add(six, named("6B")).?);
+    try std.testing.expect(!down(&d, six, .start));
+
+    // Player 1's 6B here and player 2's missing: a press on another gives it to player 2.
+    var e: Controls = .{ .layout = record };
+    _ = e.add(six, named("6B"));
+    _ = e.add(builtin, named("H700"));
+    try std.testing.expect(down(&e, builtin, .start));
+    try std.testing.expectEqual(Controls.Claim{ .player = 1, .label = 3 }, e.takeClaim().?);
+
+    // A player on the keyboard keeps it: player 2 on its keys, player 1 with its gamepad.
+    var f: Controls = .{ .layout = record };
+    f.layout.assign(1, null);
+    _ = f.add(six, named("6B"));
+    _ = f.add(builtin, named("H700"));
+    try std.testing.expect(!down(&f, builtin, .start));
+    try std.testing.expect(f.layout.players[1].gamepad == null and f.uses(.w));
+
+    // One player on the machine (network play, the browser): player 1 alone takes one.
+    var g: Controls = .{ .layout = record, .one_player = true };
+    _ = g.add(builtin, named("H700"));
+    _ = g.add(other, named("other"));
+    try std.testing.expect(down(&g, builtin, .start));
+    try std.testing.expect(!down(&g, other, .start));
+    try std.testing.expectEqual(@as(?u16, 2), g.layout.players[1].gamepad);
 }
 
 test "a full list makes room: the unconnected gamepad of the lowest label goes" {

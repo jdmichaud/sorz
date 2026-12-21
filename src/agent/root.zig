@@ -24,4 +24,6 @@ test {
     _ = @import("netplay_test.zig");
     // The rolling recording and the replays.
     _ = @import("replay_test.zig");
+    // A gamepad for a player whose own is missing.
+    _ = @import("gamepad_test.zig");
 }

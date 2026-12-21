@@ -981,7 +981,8 @@ pub const Game = struct {
     /// names it (input.zig `Controls.add`); one seen for the first time is kept in the settings
     /// and their record. It is told (GAMEPAD N CONNECTED, and DISCONNECTED as it goes), and the
     /// settings follow player 1 taking it; while the settings are open, they offer it, and player
-    /// 1 takes it there.
+    /// 1 takes it there. A gamepad a player takes with a press (`Layout.claim`) the settings and
+    /// their record keep (`keepClaim`).
     fn controlEvent(self: *Game, e: platform.Event, p: *platform.Platform) void {
         var gone: ?u16 = null;
         const got: ?input.Controls.Added = switch (e.payload) {
@@ -993,6 +994,7 @@ pub const Game = struct {
             },
             else => {
                 _ = self.controls.handle(e);
+                if (self.controls.takeClaim()) |c| self.keepClaim(c);
                 return;
             },
         };
@@ -1015,6 +1017,17 @@ pub const Game = struct {
             self.overlays.push(.{ .gamepad = .{ .label = label, .connected = false } });
             self.overlay_dirty = true;
         }
+    }
+
+    /// A player took a gamepad with a press, its own not connected (input.zig `Layout.claim`):
+    /// the settings and their record keep it, for good (the settings the screen opened with too
+    /// while it is open, which the record keeps, so that leaving it without saving keeps it).
+    fn keepClaim(self: *Game, c: input.Controls.Claim) void {
+        self.settings.layout.assign(c.player, c.label);
+        if (self.overlays.find(.settings)) |o| {
+            o.settings.before.layout.assign(c.player, c.label);
+            self.writeSettings(&o.settings.before);
+        } else self.writeSettings(&self.settings);
     }
 
     /// A gamepad seen for the first time: the settings know it, and their record keeps it (the
