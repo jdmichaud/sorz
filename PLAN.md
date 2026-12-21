@@ -1050,7 +1050,7 @@ machine in network play; CPUs in the free places and several local players a mac
     built-in gamepad played, and the record gave it to player 1. On the RG ARC with the same
     settings: the same, its gamepad GAMEPAD 4. On the desktop, the user: the gamepad still
     works. Not tested: the settings screen's path (it needs the content).
-- [ ] **68 — The picture turned on a handheld's panel mounted on its side** — Depends: 66.
+- [x] **68 — The picture turned on a handheld's panel mounted on its side** — Depends: 66.
   - The Anbernic RG ARC's panel is 480 by 640, mounted on its side; its firmware turns the
     picture in its own SDL, which sorz does not use, so the game showed turned a quarter (the
     user, 2026-12-21). On a bare display (SDL's KMS/DRM driver, no desktop) taller than wide,
@@ -1059,6 +1059,10 @@ machine in network play; CPUs in the free places and several local players a mac
     whatever its shape.
   - Gate: zig build test (the rule; the rectangle on 480 by 640); played on the RG ARC: the
     picture the right way up and as large as fits; the H700 and the desktop unchanged.
+  - [x] Checked 2026-12-21: zig build test (the rule; 640 by 448 before the turn about the
+    centre of 480 by 640; upright as before). The RG ARC, the user: the picture now right. The
+    H700 (Wayland): its log's first frame not turned, the game played; the desktop played by
+    the user.
 - [ ] **69 — Builds of one protocol play together; a refused client told why** — Depends: none.
   - A client of another build was refused, and read THE OTHER GAME IS NOT THIS ONE, which said
     neither what differed nor which side (the user, 2026-12-21: a PC joining a handheld; the
