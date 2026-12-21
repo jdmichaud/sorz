@@ -1091,6 +1091,33 @@ machine in network play; CPUs in the free places and several local players a mac
     H700's lobby, and a PC connecting to it.
   - [x] Checked 2026-12-21: zig build test. The H700's lobby read CONNECTED 192.168.1.97:8000 and
     the user's PC joined at it (the user).
+- [ ] **71 — Join a game from NETWORK PLAY, and come back** — Depends: 70.
+  - Today a machine is a client for its whole run, chosen at start with `--join`, so two
+    handhelds can't play together (the user, 2026-12-21: networking, its second step, done
+    without asking). NETWORK PLAY's screen gets a JOIN A GAME part above the host's options:
+    ADDRESS (the host's, edited a digit at a time like PORT, the last one joined kept in the
+    settings) and JOIN. The part is hidden while the server runs. JOIN makes the running game a
+    client of that host: its menu becomes a client's (NAME, JOIN, OBSERVE, OPTIONS) with
+    DISCONNECT at the end. The game becomes its own again, with its menu, its players and
+    NETWORK PLAY, on DISCONNECT or Escape at that menu, when the host refuses it (the notice says
+    why), stops its server or quits, and when the host can't be reached for 5 seconds outside a
+    game. A `--join` client is unchanged.
+  - Gate: zig build test (the address's digits; the switch both ways in one process, on the
+    in-memory network: joined, played, back on each cause); two agent processes, the second
+    started without `--join`, joining the first from its NETWORK PLAY and playing a round; two
+    handhelds playing together.
+- [ ] **72 — The games on the network, listed in NETWORK PLAY** — Depends: 71.
+  - Typing an address is slow on a handheld, and its player may not know it. While its session
+    is open, a host sends a small UDP broadcast once a second (a beacon: its port, its player's
+    name, the places taken, what its game is doing, its protocol and its game data). NETWORK
+    PLAY lists the games it hears, up to three, under JOIN A GAME and above ADDRESS. Each line
+    says whether the player can enter (JOIN, OBSERVE, or why not: FULL, ANOTHER VERSION, OTHER
+    DATA); choosing it joins as ADDRESS's JOIN does. A game not heard for 3 seconds goes, and the
+    cursor stays on its game as others come and go. The platform sends and hears the beacons
+    (native: a UDP socket; in-memory for the tests; a page has none and lists nothing).
+  - Gate: zig build test (the beacon's form; the list kept as games come and go; the in-memory
+    network's beacons); two agent processes, the second finding the first and joining it from
+    the list; the handhelds finding each other.
 
 ## Standing rule
 
