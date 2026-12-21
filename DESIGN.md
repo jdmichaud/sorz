@@ -474,6 +474,14 @@ are its own, driven by its player alone. The host and its clients:
   by the player it joins as (2PLAYER to 4PLAYER). The host's select takes it once it shows: the
   client sees player 1's cursor come, its own screen, cursor and choice as they were (a choice made
   keeps its portrait, player 1's cursor moving on).
+- **Joining from NETWORK PLAY.** On a native game whose server isn't running, NETWORK PLAY's
+  screen starts with JOIN A GAME: ADDRESS, the host's address and port, edited a digit at a time
+  like PORT (the last one joined is kept in the settings), and JOIN. HOST A GAME's options follow.
+  The part is hidden while the server runs. JOIN makes the running game a client of that host: its
+  menu is a client's, with DISCONNECT at the end. It becomes its own game again, at its own menu,
+  on DISCONNECT or Escape at that menu, when the host refuses it, stops its server or quits, and
+  when the host can't be reached for 5 seconds outside a game. A notice says why. A `--join`
+  client stays a client for its whole run.
 - **JOIN** goes to the client's own character select, and joins the host's game in the first free
   place among its PLAYERS (player 2, then 3, then 4); a game whose places are all taken offers no
   JOIN, only OBSERVE. At the host's select, the players meet there and each sees the others'
