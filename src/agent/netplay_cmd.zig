@@ -30,6 +30,9 @@ pub const frame_ns: u64 = sorz.sound_out.tick_ps / 1000 + 1;
 pub const Press = struct { frame: u64, key: platform.Key, hold: u64 = 1, after: After = .start };
 pub const After = enum { start, place, found };
 
+/// The picture presented at update `frame`, written as a PNG file at `path`.
+pub const Shot = struct { frame: u64, path: []const u8 };
+
 /// A game's scripted keys, injected by update.
 pub const Script = struct {
     presses: []const Press,
@@ -107,6 +110,7 @@ pub fn process(
     until_session: ?u32,
     sound_from: u32,
     presses: []const Press,
+    shots: []const Shot,
     out: *std.Io.Writer,
 ) !bool {
     var side: native.cli.Netplay = undefined;
@@ -151,6 +155,12 @@ pub fn process(
             finished = true;
             break;
         }
+        for (shots) |shot| if (shot.frame == updates) {
+            const f = game.frame();
+            const bytes = try @import("png.zig").encode(gpa, f.width, f.height, f.pixels[0 .. f.stride * f.height]);
+            defer gpa.free(bytes);
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = shot.path, .data = bytes });
+        };
         if (game.netplay) |n| if (n.inSession() and at >= sound_from) sound.add(backend.audio.pcm.items);
         backend.audio.pcm.clearRetainingCapacity();
         const np = game.netplay orelse break;

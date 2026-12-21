@@ -21,6 +21,7 @@ const usage =
     \\                  [DIR|ROM] [--saves DIR] [--original | --page | --replay FILE]
     \\       sorz-agent [DIR|ROM] (--netplay [ADDRESS:]PORT [--delay N] | --join ws://ADDRESS:PORT)
     \\                  [--frames N] [--until-session N] [--sound-from N] [--key FRAME:NAME[:HOLD]]...
+    \\                  [--shot FRAME:PATH]...
     \\       sorz-agent DIR|ROM --server [ADDRESS:]PORT
     \\       sorz-agent DIR|ROM --scenario FILE [--situation TRACE [--situation-probe PROBE]
     \\                  [--game-tick N | --take-up] [--level N] [--continues N]] [--trace-events OUT]
@@ -67,8 +68,9 @@ const usage =
     \\                   presses are done; `found+FRAME` from the update at which NETWORK
     \\                   PLAY first lists a game to enter), and the guest's JOIN and
     \\                   character join the host's game;
-    \\                   --frames counts the updates, --until-session N ends the run once the
-    \\                   session ran N ticks; prints the game's hashes and its network play;
+    \\                   --frames counts the updates (and --shot's FRAME), --until-session N
+    \\                   ends the run once the session ran N ticks; prints the game's hashes
+    \\                   and its network play;
     \\                   --sound-from N hashes the sound from the session's tick N (machines
     \\                   that joined at different ticks compare the same ticks' sound)
     \\  --delay N        the host's input delay, 2 to 6 (default: from the round trip)
@@ -116,7 +118,7 @@ const usage =
 /// that the clock never falls behind the ticks.
 const frame_ns: u64 = agent.netplay_cmd.frame_ns;
 const Press = agent.netplay_cmd.Press;
-const Shot = struct { frame: u64, path: []const u8 };
+const Shot = agent.netplay_cmd.Shot;
 
 /// The browser build built into the binary, which `--netplay` and `--server` serve.
 const page: native.net.Page = .{ .index_html = web_page.index_html, .script_js = web_page.script_js, .module_wasm = web_page.module_wasm };
@@ -301,14 +303,14 @@ pub fn main(init: std.process.Init) !void {
     // Network play over WebSockets (`--delay` goes with `--netplay`).
     const network = options.network() catch return fail(io);
     if (network == .netplay) {
-        if (shots.items.len != 0 or wav_path != null or options.original) return fail(io);
+        if (wav_path != null or options.original) return fail(io);
         const identity = providers.dataIdentity() catch |err| {
             std.log.err("cannot read the game data for its identity: {s}", .{@errorName(err)});
             std.process.exit(2);
         };
         var obuf: [2048]u8 = undefined;
         var ow = std.Io.File.stdout().writerStreaming(io, &obuf);
-        const ok = try agent.netplay_cmd.process(gpa, io, assets, storage, options.netplayOptions(identity), page, providers.assetSource(), frames, until_session, sound_from, presses.items, &ow.interface);
+        const ok = try agent.netplay_cmd.process(gpa, io, assets, storage, options.netplayOptions(identity), page, providers.assetSource(), frames, until_session, sound_from, presses.items, shots.items, &ow.interface);
         try ow.interface.flush();
         if (!ok) std.process.exit(1);
         return;
