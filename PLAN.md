@@ -1028,7 +1028,7 @@ machine in network play; CPUs in the free places and several local players a mac
     OpenGL, display-paced, the picture full screen, the sound effects heard, the D-pad and the
     buttons through the menus and the settings screen, Select+Start back to Ports, the volume
     changed and kept at the next start. Item 65's desktop play is still to come.
-- [ ] **67 — A gamepad for a player whose own is missing** — Depends: none.
+- [x] **67 — A gamepad for a player whose own is missing** — Depends: none.
   - A gamepad that comes goes to player 1 only when player 1 is on the keyboard. A player
     whose gamepad is missing plays with its keys, so with no keyboard (a handheld, a couch) a
     connected gamepad of another model controls nothing, and the settings cannot be reached to
@@ -1044,6 +1044,12 @@ machine in network play; CPUs in the free places and several local players a mac
     nothing; a gamepad a player has left alone; the old gamepad back, unassigned; one player;
     the record written once); played on both handhelds and on the desktop with a gamepad of
     another model.
+  - [x] Checked 2026-12-21: zig build test (the cases above, and the agent host's game writing
+    the record at the press; both tests fail with the claim's test reversed). On the H700, its
+    settings giving player 1 the 6B and player 2 the 8BitDo, neither connected: a press on the
+    built-in gamepad played, and the record gave it to player 1. On the RG ARC with the same
+    settings: the same, its gamepad GAMEPAD 4. On the desktop, the user: the gamepad still
+    works. Not tested: the settings screen's path (it needs the content).
 - [ ] **68 — The picture turned on a handheld's panel mounted on its side** — Depends: 66.
   - The Anbernic RG ARC's panel is 480 by 640, mounted on its side; its firmware turns the
     picture in its own SDL, which sorz does not use, so the game showed turned a quarter (the
