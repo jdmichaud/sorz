@@ -1028,6 +1028,22 @@ machine in network play; CPUs in the free places and several local players a mac
     OpenGL, display-paced, the picture full screen, the sound effects heard, the D-pad and the
     buttons through the menus and the settings screen, Select+Start back to Ports, the volume
     changed and kept at the next start. Item 65's desktop play is still to come.
+- [ ] **67 — A gamepad for a player whose own is missing** — Depends: none.
+  - A gamepad that comes goes to player 1 only when player 1 is on the keyboard. A player
+    whose gamepad is missing plays with its keys, so with no keyboard (a handheld, a couch) a
+    connected gamepad of another model controls nothing, and the settings cannot be reached to
+    give it (the user, 2026-12-21). A button pressed on a gamepad that no player has gives it to
+    the first player, in order, whose gamepad is not connected, for good (the record keeps it;
+    INPUT CONFIGURATION gives the other back), and the press plays. A press, not the gamepad's
+    coming (the user, 2026-12-21): a handheld's own gamepad comes first at the start and a
+    Bluetooth one may come seconds later, so taking on arrival would hand the player's place to
+    whichever came first. On a machine of one player, player 1 alone. A player's own gamepad
+    is never taken from it; a player on the keyboard keeps it.
+  - Gate: zig build test (the configured gamepads missing and a press on another; two for two
+    players; player 1's there and player 2's missing; the order of their coming changing
+    nothing; a gamepad a player has left alone; the old gamepad back, unassigned; one player;
+    the record written once); played on both handhelds and on the desktop with a gamepad of
+    another model.
 
 ## Standing rule
 
