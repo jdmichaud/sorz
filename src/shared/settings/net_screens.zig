@@ -4,7 +4,7 @@
 //!
 //! - **The network options**: on a native game whose server is not running, JOIN A GAME first:
 //!   the games heard on the local network (up to three, each with its player's name, its players
-//!   and places, what it does, and JOIN, OBSERVE or why it can't be entered: a game that can't is
+//!   out of its places, what it does, and JOIN, OBSERVE or why it can't be entered: a game that can't is
 //!   plain and the cursor passes it; A, B, C or START on one joins it), ADDRESS (the host's, IPv4
 //!   and port, the last one joined at first) and JOIN (this machine becomes that host's client:
 //!   network_play.zig). A, B or C on ADDRESS edits it a digit at a
@@ -177,7 +177,8 @@ pub const NetOptions = struct {
             return f.can == .join or f.can == .observe;
         }
 
-        /// Its line from its name to its state: `JDM 1/2 MENU`, a name not given `---`.
+        /// Its line from its name to its state: `JDM 1 OF 2 MENU`, a name not given `---` (the
+        /// panel's font has no slash).
         fn line(f: *const Found, buf: *[24]u8) []const u8 {
             const name: []const u8 = if (f.name[0] == ' ') "---" else &f.name;
             const what: []const u8 = switch (f.game) {
@@ -185,7 +186,7 @@ pub const NetOptions = struct {
                 .select => "SELECT",
                 .play => "IN GAME",
             };
-            return std.fmt.bufPrint(buf, "{s} {d}/{d} {s}", .{ name, f.players, f.places, what }) catch unreachable;
+            return std.fmt.bufPrint(buf, "{s} {d} OF {d} {s}", .{ name, f.players, f.places, what }) catch unreachable;
         }
 
         fn canText(f: *const Found) []const u8 {
@@ -472,8 +473,8 @@ pub const NetOptions = struct {
         var join_buf: [21]u8 = undefined;
         const join = self.joinShown();
         if (join) {
-            try p.text(label_col, self.rowOf(.found_0) - 1, "JOIN A GAME", .plain);
-            try p.text(label_col, self.rowOf(.players) - 1, "HOST A GAME", .plain);
+            try p.text(label_col, self.rowOf(.found_0) - 1, "JOIN A GAME", .bright);
+            try p.text(label_col, self.rowOf(.players) - 1, "HOST A GAME", .bright);
             if (self.found_count == 0) try p.text(label_col, self.rowOf(.found_0), "NO GAME FOUND YET", .plain);
             for (self.found[0..self.found_count], 0..) |*f, i| {
                 const r = foundRow(i);
