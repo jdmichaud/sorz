@@ -1082,13 +1082,15 @@ machine in network play; CPUs in the free places and several local players a mac
     session's tick 600 and the same sound since the join. The user's PC joined the H700 (its
     build 2523d09968af): two sessions, the settings' hold, the leaves. Not met: that PC's build
     was the H700's (the host's log names no other), so the looser check ran on the agents only.
-- [ ] **70 — The host's address in its lobby** — Depends: none.
+- [x] **70 — The host's address in its lobby** — Depends: none.
   - Nothing showed the host's address, so a handheld's player could not tell a client where to
     connect (the user, 2026-12-21: the first networking step). While the server runs, the lobby
     shows it after CONNECTED, for example CONNECTED 192.168.1.97:8000. The platform finds it.
     If it can't (Windows for now, or a page), the line shows CONNECTED only.
   - Gate: zig build test (the transport's address; the lobby's line); the address seen in the
     H700's lobby, and a PC connecting to it.
+  - [x] Checked 2026-12-21: zig build test. The H700's lobby read CONNECTED 192.168.1.97:8000 and
+    the user's PC joined at it (the user).
 
 ## Standing rule
 
