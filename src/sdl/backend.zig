@@ -56,6 +56,11 @@ pub const SdlBackend = struct {
     vsync: bool = false,
     software: bool = false,
     frames_presented: u64 = 0,
+    /// Whether SDL draws on a bare display, its KMS/DRM driver with no desktop: a handheld's,
+    /// whose panel may be mounted on its side (`turnsPicture`).
+    bare_display: bool = false,
+    /// Whether the last frame was turned a quarter (`turnsPicture`), for the host's log.
+    picture_turned: bool = false,
 
     /// Events that the backend made itself (capture changes) or that did not fit in the
     /// destination of a poll. They come before new SDL events, so the order stays correct.
@@ -278,7 +283,30 @@ pub const SdlBackend = struct {
         };
     }
 
-    /// The rectangle of the page in the window, where `present` blits the frame.
+    /// Whether the picture is turned a quarter, clockwise, on an output `w` wide and `h` tall: only
+    /// on a bare display taller than wide, a handheld's panel mounted on its side (the Anbernic RG
+    /// ARC's is 480 by 640), as ffnyz turns it. A desktop shows a turned screen the right way up
+    /// itself, so its windows taller than wide keep the picture upright, letterboxed.
+    pub fn turnsPicture(bare_display: bool, w: i32, h: i32) bool {
+        return bare_display and h > w;
+    }
+
+    /// Where `present` draws the frame on an output `out_w` by `out_h`, as large as fits at the
+    /// frame's aspect and centred: the rectangle before the turn when `turned` (a quarter
+    /// clockwise about its centre, as SDL_RenderTextureRotated turns it), so its width lies along
+    /// the output's height.
+    pub fn pictureRect(out_w: i32, out_h: i32, width: u32, height: u32, turned: bool) c.SDL_FRect {
+        const r = if (turned) fitRect(out_h, out_w, width, height) else fitRect(out_w, out_h, width, height);
+        const half = struct {
+            fn f(outer: i32, inner: c_int) f32 {
+                return @as(f32, @floatFromInt(outer - inner)) / 2;
+            }
+        }.f;
+        return .{ .x = half(out_w, r.w), .y = half(out_h, r.h), .w = @floatFromInt(r.w), .h = @floatFromInt(r.h) };
+    }
+
+    /// The rectangle of the page in the window, where `present` blits the frame (upright: the
+    /// pointer's place is not turned with a turned picture, which a handheld with no mouse shows).
     fn presentRect(self: *SdlBackend) ?struct { rect: c.SDL_Rect, page: platform.Size } {
         const res = self.resolution orelse return null;
         const out = self.outputSize() orelse return null;
@@ -428,6 +456,8 @@ pub const SdlBackend = struct {
     /// says. Thus vsync alone does not prove display pacing: only an accelerated renderer that
     /// this backend gave vsync counts as paced.
     fn recordRendererInfo(self: *SdlBackend, created: CreatedRenderer) void {
+        const driver = c.SDL_GetCurrentVideoDriver();
+        self.bare_display = driver != null and std.mem.eql(u8, std.mem.span(driver), "kmsdrm");
         const name = c.SDL_GetRendererName(created.renderer) orelse return;
         const text = std.mem.span(name);
         self.software = std.mem.eql(u8, text, c.SDL_SOFTWARE_RENDERER);
@@ -525,15 +555,21 @@ pub const SdlBackend = struct {
         const out = self.outputSize() orelse platform.Size{ .width = res.width, .height = res.height };
         const out_w: i32 = @intCast(@min(out.width, std.math.maxInt(i32)));
         const out_h: i32 = @intCast(@min(out.height, std.math.maxInt(i32)));
-        const dst = fitRect(out_w, out_h, res.width, res.height);
+        const turned = turnsPicture(self.bare_display, out_w, out_h);
+        self.picture_turned = turned;
+        const dst = pictureRect(out_w, out_h, res.width, res.height, turned);
         // The bars beside a frame that does not cover the output are black. A frame that covers
         // it replaces every pixel: nothing to clear.
-        if (dst.x != 0 or dst.y != 0 or dst.w != out_w or dst.h != out_h) {
+        const across, const down = if (turned) .{ dst.h, dst.w } else .{ dst.w, dst.h };
+        if (across != @as(f32, @floatFromInt(out_w)) or down != @as(f32, @floatFromInt(out_h))) {
             _ = c.SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
             _ = c.SDL_RenderClear(renderer);
         }
-        const dst_f: c.SDL_FRect = .{ .x = @floatFromInt(dst.x), .y = @floatFromInt(dst.y), .w = @floatFromInt(dst.w), .h = @floatFromInt(dst.h) };
-        if (!c.SDL_RenderTexture(renderer, texture, null, &dst_f)) return error.DeviceFailure;
+        const drawn = if (turned)
+            c.SDL_RenderTextureRotated(renderer, texture, null, &dst, 90, null, c.SDL_FLIP_NONE)
+        else
+            c.SDL_RenderTexture(renderer, texture, null, &dst);
+        if (!drawn) return error.DeviceFailure;
         _ = c.SDL_RenderPresent(renderer);
         self.frames_presented += 1;
     }
@@ -1116,6 +1152,20 @@ test "every named key has a scancode" {
     try std.testing.expectEqual(platform.Key.unknown, keyFromScancode(100_000));
     try std.testing.expectEqual(platform.MouseButton.left, mouseButton(c.SDL_BUTTON_LEFT));
     try std.testing.expectEqual(platform.MouseButton.x2, mouseButton(c.SDL_BUTTON_X2));
+}
+
+test "the picture turned a quarter on a bare display taller than wide alone, as large as fits" {
+    const turns = SdlBackend.turnsPicture;
+    try std.testing.expect(turns(true, 480, 640));
+    try std.testing.expect(!turns(true, 640, 480));
+    try std.testing.expect(!turns(false, 600, 900));
+    try std.testing.expect(!turns(false, 1920, 1080));
+    // The RG ARC's 480 by 640: the 320 by 224 picture at twice its size, 448 across once turned,
+    // centred (its rectangle before the turn about the output's centre).
+    const rect = SdlBackend.pictureRect;
+    try std.testing.expectEqual(c.SDL_FRect{ .x = -80, .y = 96, .w = 640, .h = 448 }, rect(480, 640, 320, 224, true));
+    // Upright: the letterbox as before.
+    try std.testing.expectEqual(c.SDL_FRect{ .x = 0, .y = 16, .w = 640, .h = 448 }, rect(640, 480, 320, 224, false));
 }
 
 test "fitting: window size and letterbox rectangle" {

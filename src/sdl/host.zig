@@ -205,12 +205,13 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Envir
         if (!announced_first_frame and game.frames_presented > 0) {
             announced_first_frame = true;
             const size = backend.window_size;
-            std.log.info("first frame after {d}ms in a {d}x{d} window, renderer {s}{s}", .{
+            std.log.info("first frame after {d}ms in a {d}x{d} window, renderer {s}{s}{s}", .{
                 (p.nowNs() - start_ns) / std.time.ns_per_ms,
                 size.width,
                 size.height,
                 if (backend.rendererName().len != 0) backend.rendererName() else "unknown",
                 if (backend.vsync) ", display-paced" else "",
+                if (backend.picture_turned) ", the picture turned a quarter (a bare display taller than wide)" else "",
             });
         }
         if (backend.event_log != null) try out.flush();
