@@ -88,6 +88,8 @@ pub const WebBackend = struct {
         .net_listen = netListen,
         .net_unlisten = netUnlisten,
         .net_address = netAddress,
+        .net_announce = netAnnounce,
+        .net_hear = netHear,
         .net_connect = netConnect,
         .net_send = netSend,
         .net_close = netClose,
@@ -372,6 +374,14 @@ pub const WebBackend = struct {
     /// The page's address is its URL, which the page knows and the game does not.
     fn netAddress(_: *anyopaque) ?platform.NetAddress {
         return null;
+    }
+
+    /// A page has no UDP: it neither sends nor hears beacons.
+    fn netAnnounce(_: *anyopaque, _: []const u8) platform.NetError!void {
+        return error.Unsupported;
+    }
+    fn netHear(_: *anyopaque, _: bool) platform.NetError!void {
+        return error.Unsupported;
     }
 
     fn netConnect(ctx: *anyopaque, url: []const u8) platform.NetError!platform.ConnectionId {

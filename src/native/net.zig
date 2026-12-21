@@ -78,7 +78,14 @@ pub const Options = struct {
     /// puts a client's number before each of the game's messages. A longer one ends its
     /// connection (close code 1009).
     max_message_len: usize = platform.max_message_len,
+    /// The UDP port the beacons go to and are heard at (`announce`, `hear`), and the address they
+    /// go to: every machine of the local network, or another for a check.
+    beacon_port: u16 = default_beacon_port,
+    beacon_to: [4]u8 = .{ 255, 255, 255, 255 },
 };
+
+/// The beacons' UDP port: the host's TCP port's default, the same number for one rule to open.
+pub const default_beacon_port = 8000;
 
 pub const WebSocketTransport = struct {
     gpa: std.mem.Allocator,
@@ -88,6 +95,12 @@ pub const WebSocketTransport = struct {
     group: Io.Group = .init,
     /// The listener's task alone (`acceptLoop`), so that `unlisten` cancels it and no other.
     listener: Io.Group = .init,
+    /// The beacons' hearer's task alone (`hearLoop`), whether it runs, and the beacons it queued
+    /// that the game has not polled; the socket the beacons go out of, made at the first.
+    hearer: Io.Group = .init,
+    hearing: bool = false,
+    heard_waiting: usize = 0,
+    announcer: ?Io.net.Socket = null,
     mutex: Io.Mutex = .init,
     /// Signalled when the game polls: a reader waiting for room in `events` tries again.
     room: Io.Condition = .init,
@@ -189,6 +202,8 @@ pub const WebSocketTransport = struct {
             self.io.sleep(.fromMilliseconds(5), .awake) catch break;
         }
         self.listener.cancel(self.io);
+        self.hearer.cancel(self.io);
+        if (self.announcer) |s| s.close(self.io);
         self.group.cancel(self.io);
         for (self.events.items) |e| e.free(self.gpa);
         self.events.deinit(self.gpa);
@@ -207,6 +222,8 @@ pub const WebSocketTransport = struct {
         .listen = listen,
         .unlisten = unlisten,
         .address = address,
+        .announce = announce,
+        .hear = hear,
         .connect = connect,
         .send = send,
         .close = close,
@@ -369,6 +386,50 @@ pub const WebSocketTransport = struct {
         return self.reached_at;
     }
 
+    /// One datagram to `Options.beacon_to` at the beacons' port, from a socket that may
+    /// broadcast (made at the first beacon, kept). Only the game's thread announces.
+    fn announce(ctx: *anyopaque, bytes: []const u8) platform.NetError!void {
+        const self = cast(ctx);
+        const s = self.announcer orelse blk: {
+            const any: Io.net.IpAddress = .{ .ip4 = .unspecified(0) };
+            const made = any.bind(self.io, .{ .mode = .dgram, .allow_broadcast = true }) catch return error.DeviceFailure;
+            self.announcer = made;
+            break :blk made;
+        };
+        const to: Io.net.IpAddress = .{ .ip4 = .{ .bytes = self.options.beacon_to, .port = self.options.beacon_port } };
+        s.send(self.io, &to, bytes) catch return error.DeviceFailure;
+    }
+
+    /// Hears the beacons at their port on every interface, or stops: the hearer's task is
+    /// cancelled, which closes its socket. A port another program holds is `AddressInUse`.
+    fn hear(ctx: *anyopaque, on: bool) platform.NetError!void {
+        const self = cast(ctx);
+        self.lock();
+        const was = self.hearing;
+        self.unlock();
+        if (on == was) return;
+        if (!on) {
+            self.hearer.cancel(self.io);
+            self.hearer = .init;
+            self.lock();
+            self.hearing = false;
+            self.unlock();
+            return;
+        }
+        const at: Io.net.IpAddress = .{ .ip4 = .unspecified(self.options.beacon_port) };
+        const s = at.bind(self.io, .{ .mode = .dgram }) catch |err| return switch (err) {
+            error.AddressInUse => error.AddressInUse,
+            else => error.DeviceFailure,
+        };
+        self.hearer.concurrent(self.io, hearLoop, .{ self, s }) catch {
+            s.close(self.io);
+            return error.DeviceFailure;
+        };
+        self.lock();
+        self.hearing = true;
+        self.unlock();
+    }
+
     fn connect(ctx: *anyopaque, url: []const u8) platform.NetError!platform.ConnectionId {
         const self = cast(ctx);
         const u = try platform.WsUrl.parse(url);
@@ -435,8 +496,13 @@ pub const WebSocketTransport = struct {
         var n: usize = 0;
         for (self.events.items) |e| {
             if (n == dst.len) break;
-            if (e.kind == .received) self.delivered.ensureUnusedCapacity(self.gpa, 1) catch break;
+            if (e.kind == .received or e.kind == .heard) self.delivered.ensureUnusedCapacity(self.gpa, 1) catch break;
             dst[n] = .{ .time_ns = time_ns, .payload = switch (e.kind) {
+                .heard => |h| blk: {
+                    self.delivered.appendAssumeCapacity(h.bytes);
+                    self.heard_waiting -= 1;
+                    break :blk .{ .net_heard = .{ .from = h.from, .bytes = h.bytes } };
+                },
                 .connected => |incoming| .{ .net_connected = .{ .connection = e.id, .incoming = incoming } },
                 .disconnected => |reason| .{ .net_disconnected = .{ .connection = e.id, .reason = reason } },
                 .received => |bytes| blk: {
@@ -481,6 +547,8 @@ const Pending = struct {
         connected: bool,
         disconnected: platform.DisconnectReason,
         received: []u8,
+        /// A beacon (`hearLoop`), of no connection.
+        heard: struct { from: [4]u8, bytes: []u8 },
     },
     /// A text message (`Options.accept_text`).
     text: bool = false,
@@ -488,6 +556,7 @@ const Pending = struct {
     fn free(p: Pending, gpa: std.mem.Allocator) void {
         switch (p.kind) {
             .received => |b| gpa.free(b),
+            .heard => |h| gpa.free(h.bytes),
             else => {},
         }
     }
@@ -651,6 +720,36 @@ const Conn = struct {
 };
 
 // --- the tasks -----------------------------------------------------------------------------------
+
+/// The beacons queued for the game at most: more wait for its poll (they are sent again).
+const max_heard_waiting = 32;
+
+/// Queues each beacon heard (an IPv4 sender's, of `platform.max_beacon_len` bytes at most) until
+/// cancelled; the socket closes as it ends.
+fn hearLoop(t: *WebSocketTransport, s: Io.net.Socket) Io.Cancelable!void {
+    defer s.close(t.io);
+    var buf: [platform.max_beacon_len + 1]u8 = undefined;
+    while (true) {
+        const m = s.receive(t.io, &buf) catch |err| switch (err) {
+            error.Canceled => return error.Canceled,
+            else => {
+                t.io.sleep(.fromMilliseconds(50), .awake) catch return error.Canceled;
+                continue;
+            },
+        };
+        const from = switch (m.from) {
+            .ip4 => |a| a.bytes,
+            .ip6 => continue,
+        };
+        if (m.data.len > platform.max_beacon_len or m.flags.trunc) continue;
+        t.lock();
+        defer t.unlock();
+        if (t.heard_waiting >= max_heard_waiting) continue;
+        const bytes = t.gpa.dupe(u8, m.data) catch continue;
+        t.heard_waiting += 1;
+        t.push(.{ .id = @fromBackingInt(0), .kind = .{ .heard = .{ .from = from, .bytes = bytes } } });
+    }
+}
 
 fn acceptLoop(t: *WebSocketTransport, server_value: Io.net.Server) Io.Cancelable!void {
     var server = server_value;
@@ -1141,6 +1240,46 @@ test "the address clients connect to: the one listened at, or the machine's on i
         try testing.expect(!std.mem.startsWith(u8, a.text(), "0.0.0.0:"));
         try testing.expect(std.mem.endsWith(u8, a.text(), try std.fmt.bufPrint(&buf, ":{d}", .{server.port})));
     }
+}
+
+test "beacons: one transport hears another's, from its address; not once it stops" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    // A port of its own on the loopback (the broadcast address may have no route on a test
+    // machine).
+    const port: u16 = 30000 + @as(u16, @intCast(@mod(std.Io.Clock.awake.now(testing.io).toNanoseconds(), 20000)));
+    const opts: Options = .{ .beacon_port = port, .beacon_to = .{ 127, 0, 0, 1 } };
+    var hearer = WebSocketTransport.init(testing.allocator, testing.io, opts);
+    defer hearer.deinit();
+    var host = WebSocketTransport.init(testing.allocator, testing.io, opts);
+    defer host.deinit();
+    const ht = hearer.transport();
+    try ht.hear(true);
+    try ht.hear(true);
+    // A beacon may be lost (UDP): sent until one comes.
+    var got: ?platform.Event = null;
+    var tries: usize = 0;
+    while (got == null and tries < 200) : (tries += 1) {
+        try host.transport().announce("SORZ beacon");
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+        var one: [1]platform.Event = undefined;
+        if (ht.poll(&one, 0) == 1) got = one[0];
+    }
+    const e = got orelse return error.Timeout;
+    try testing.expectEqualStrings("SORZ beacon", e.payload.net_heard.bytes);
+    try testing.expectEqualSlices(u8, &.{ 127, 0, 0, 1 }, &e.payload.net_heard.from);
+    try testing.expectError(error.MessageTooLarge, host.transport().announce(&@as([platform.max_beacon_len + 1]u8, @splat(0))));
+    // Stopped: the port is free again (another transport hears there), and nothing more comes.
+    try ht.hear(false);
+    var other = WebSocketTransport.init(testing.allocator, testing.io, opts);
+    defer other.deinit();
+    try other.transport().hear(true);
+    try other.transport().hear(false);
+    var rest: [8]platform.Event = undefined;
+    while (ht.poll(&rest, 0) != 0) {}
+    try host.transport().announce("again");
+    try testing.io.sleep(.fromMilliseconds(20), .awake);
+    try testing.expectEqual(@as(usize, 0), ht.poll(&rest, 0));
 }
 
 test "two transports on localhost: connect, messages both ways, close" {

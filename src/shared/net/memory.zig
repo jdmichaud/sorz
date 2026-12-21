@@ -106,6 +106,8 @@ const Pending = struct {
         disconnected: platform.DisconnectReason,
         /// Owned by the endpoint until delivered, then until the next poll.
         received: []u8,
+        /// A beacon, owned as a message is.
+        heard: []u8,
     },
 };
 
@@ -113,6 +115,8 @@ pub const Endpoint = struct {
     network: *Network,
     /// The port this endpoint listens at, once it does.
     port: ?u16 = null,
+    /// It hears the network's beacons (`hear`).
+    hearing: bool = false,
     /// The events for this endpoint, in the order they happened.
     events: std.ArrayList(Pending) = .empty,
     /// The messages given out by the last poll.
@@ -123,7 +127,7 @@ pub const Endpoint = struct {
         self.releaseDelivered();
         self.delivered.deinit(gpa);
         for (self.events.items) |e| switch (e.kind) {
-            .received => |bytes| gpa.free(bytes),
+            .received, .heard => |bytes| gpa.free(bytes),
             else => {},
         };
         self.events.deinit(gpa);
@@ -138,6 +142,8 @@ pub const Endpoint = struct {
         .listen = listen,
         .unlisten = unlisten,
         .address = address,
+        .announce = announce,
+        .hear = hear,
         .connect = connect,
         .send = send,
         .close = close,
@@ -198,6 +204,23 @@ pub const Endpoint = struct {
     /// The endpoint listens no more: a connection asked for at its port is refused.
     fn unlisten(ctx: *anyopaque) void {
         cast(ctx).port = null;
+    }
+
+    /// A beacon to every other endpoint that hears them, at once, from `Network.address`.
+    fn announce(ctx: *anyopaque, bytes: []const u8) NetError!void {
+        const self = cast(ctx);
+        const net = self.network;
+        for (net.endpoints.items) |e| if (e != self and e.hearing) {
+            const copy = try net.allocator.dupe(u8, bytes);
+            e.queue(.{ .due_ns = net.now_ns + net.latency_ns, .id = @fromBackingInt(0), .kind = .{ .heard = copy } }) catch |err| {
+                net.allocator.free(copy);
+                return err;
+            };
+        };
+    }
+
+    fn hear(ctx: *anyopaque, on: bool) NetError!void {
+        cast(ctx).hearing = on;
     }
 
     /// Every endpoint's address is `address`, with its port, while it listens.
@@ -267,8 +290,12 @@ pub const Endpoint = struct {
         for (self.events.items) |e| {
             if (n == dst.len or e.due_ns > net.now_ns) break;
             // A message needs room in the delivered list before it is given out.
-            if (e.kind == .received) self.delivered.ensureUnusedCapacity(gpa, 1) catch break;
+            if (e.kind == .received or e.kind == .heard) self.delivered.ensureUnusedCapacity(gpa, 1) catch break;
             dst[n] = .{ .time_ns = time_ns, .payload = switch (e.kind) {
+                .heard => |bytes| blk: {
+                    self.delivered.appendAssumeCapacity(bytes);
+                    break :blk .{ .net_heard = .{ .from = .{ 10, 0, 0, 1 }, .bytes = bytes } };
+                },
                 .connected => |incoming| blk: {
                     if (self.find(e.id)) |found| found[0].ends[found[1]].opened = true;
                     break :blk .{ .net_connected = .{ .connection = e.id, .incoming = incoming } };

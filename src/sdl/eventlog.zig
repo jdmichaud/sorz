@@ -98,6 +98,13 @@ pub fn writeEvent(ev: platform.Event, w: *std.Io.Writer) std.Io.Writer.Error!voi
             try js.objectField("length");
             try js.write(m.bytes.len);
         },
+        .net_heard => |h| {
+            var buf: [15]u8 = undefined;
+            try js.objectField("from");
+            try js.write(std.fmt.bufPrint(&buf, "{d}.{d}.{d}.{d}", .{ h.from[0], h.from[1], h.from[2], h.from[3] }) catch unreachable);
+            try js.objectField("length");
+            try js.write(h.bytes.len);
+        },
     }
     try js.endObject();
     try w.writeByte('\n');

@@ -221,6 +221,9 @@ test NetAddress {
     try std.testing.expectEqualStrings("[::1]:65535", NetAddress.of("::1", 65535).text());
 }
 
+/// The longest beacon that `netAnnounce` sends and that a transport delivers.
+pub const max_beacon_len = 64;
+
 /// The longest message that `netSend` takes and that a transport delivers. A peer's longer message
 /// ends its connection (`DisconnectReason.too_large`).
 pub const max_message_len: usize = 64 * 1024;
@@ -286,6 +289,9 @@ pub const Event = struct {
     /// A whole message from the peer. `bytes` belongs to the backend and stays valid until the
     /// next `pollEvents` (DESIGN.md 3.7).
     pub const NetMessage = struct { connection: ConnectionId, bytes: []const u8 };
+    /// A beacon heard while the game hears them (`netHear`): its sender's IPv4 address and its
+    /// bytes, which belong to the backend until the next `pollEvents`.
+    pub const NetHeard = struct { from: [4]u8, bytes: []const u8 };
 
     pub const Payload = union(enum) {
         key_down: KeyEvent,
@@ -312,6 +318,7 @@ pub const Event = struct {
         net_connected: NetConnected,
         net_disconnected: NetDisconnected,
         net_received: NetMessage,
+        net_heard: NetHeard,
     };
 
     pub const Kind = std.meta.Tag(Payload);
@@ -348,6 +355,8 @@ pub const Platform = struct {
         net_listen: *const fn (*anyopaque, []const u8) NetError!void,
         net_unlisten: *const fn (*anyopaque) void,
         net_address: *const fn (*anyopaque) ?NetAddress,
+        net_announce: *const fn (*anyopaque, []const u8) NetError!void,
+        net_hear: *const fn (*anyopaque, bool) NetError!void,
         net_connect: *const fn (*anyopaque, []const u8) NetError!ConnectionId,
         net_send: *const fn (*anyopaque, ConnectionId, []const u8) NetError!void,
         net_close: *const fn (*anyopaque, ConnectionId) void,
@@ -410,6 +419,15 @@ pub const Platform = struct {
     pub fn netAddress(p: *Platform) ?NetAddress {
         return p.vtable.net_address(p.context);
     }
+    /// Sends a beacon (at most `max_beacon_len` bytes) to the machines of the local network, as a
+    /// UDP broadcast: those that hear beacons get it as a `net_heard` event. Nothing waits for it.
+    pub fn netAnnounce(p: *Platform, bytes: []const u8) NetError!void {
+        return p.vtable.net_announce(p.context, bytes);
+    }
+    /// Starts or stops hearing the local network's beacons.
+    pub fn netHear(p: *Platform, on: bool) NetError!void {
+        return p.vtable.net_hear(p.context, on);
+    }
     /// Opens a connection to `url` (`ws://ADDRESS:PORT[/PATH]`) without waiting: a
     /// `net_connected` event follows once it is open, or a `net_disconnected` one (`refused`).
     pub fn netConnect(p: *Platform, url: []const u8) NetError!ConnectionId {
@@ -439,6 +457,8 @@ pub const Transport = struct {
         listen: *const fn (*anyopaque, []const u8) NetError!void,
         unlisten: *const fn (*anyopaque) void,
         address: *const fn (*anyopaque) ?NetAddress,
+        announce: *const fn (*anyopaque, []const u8) NetError!void,
+        hear: *const fn (*anyopaque, bool) NetError!void,
         connect: *const fn (*anyopaque, []const u8) NetError!ConnectionId,
         send: *const fn (*anyopaque, ConnectionId, []const u8) NetError!void,
         close: *const fn (*anyopaque, ConnectionId) void,
@@ -455,6 +475,13 @@ pub const Transport = struct {
     }
     pub fn address(t: Transport) ?NetAddress {
         return t.vtable.address(t.context);
+    }
+    pub fn announce(t: Transport, bytes: []const u8) NetError!void {
+        if (bytes.len > max_beacon_len) return error.MessageTooLarge;
+        return t.vtable.announce(t.context, bytes);
+    }
+    pub fn hear(t: Transport, on: bool) NetError!void {
+        return t.vtable.hear(t.context, on);
     }
     pub fn connect(t: Transport, url: []const u8) NetError!ConnectionId {
         return t.vtable.connect(t.context, url);
@@ -488,6 +515,14 @@ pub const Transport = struct {
             pub fn address(ctx: *anyopaque) ?NetAddress {
                 const t = cast(ctx).transport orelse return null;
                 return t.address();
+            }
+            pub fn announce(ctx: *anyopaque, bytes: []const u8) NetError!void {
+                const t = cast(ctx).transport orelse return error.Unsupported;
+                return t.announce(bytes);
+            }
+            pub fn hear(ctx: *anyopaque, on: bool) NetError!void {
+                const t = cast(ctx).transport orelse return error.Unsupported;
+                return t.hear(on);
             }
             pub fn connect(ctx: *anyopaque, url: []const u8) NetError!ConnectionId {
                 const t = cast(ctx).transport orelse return error.Unsupported;
