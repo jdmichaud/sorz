@@ -548,7 +548,9 @@ pub fn lists(g: *Game, p: *platform.Platform) void {
     const np = g.netplay orelse return;
     if (np.role != .host) return;
     const lobby = lobbyOf(g);
-    hear(g, p, if (lobby) |x| x.joins and !x.serving and !x.in_game else false);
+    // Not with its own session open: it would hear itself (its lobby fading out after START
+    // GAME still shows JOIN A GAME).
+    hear(g, p, if (lobby) |x| x.joins and !x.serving and !x.in_game and !np.open else false);
     if (lobby) |x| {
         if (g.net.hearing) {
             forget(g, p.nowNs());
