@@ -46,6 +46,14 @@
 //! own variant) as the client leaves that game: `backToMenu`, `toOwnSelect`, `after_game`'s
 //! menu. THE HOST STOPPED sends it to its menu from anywhere.
 //!
+//! **Joining from NETWORK PLAY** (`Switch`): a native game whose server is not running joins a
+//! host at the lobby's ADDRESS. Its own network play is kept (`Home`: the host's options, its
+//! variant, its players), and it becomes a client of that host, with the network variant's menu
+//! and DISCONNECT on it. It becomes its own again (its menu, told why) on DISCONNECT or Escape at
+//! that menu, when the host refuses it, stops its server or quits, and when no host is reached
+//! for `reach_ns` outside a game. The change is made at the next update's network step, never
+//! inside the driver's calls.
+//!
 //! **The offer**: what the host's game takes (`statusOf`, the status its clients hear, and
 //! `takes`, the join it takes, from one reading): a place free among the network options'
 //! PLAYERS (2 to 4: DESIGN.md 10.7, E4), the first (player 2, then 3, then 4) that no client
@@ -65,6 +73,7 @@ const setup_mod = @import("setup.zig");
 const scene = @import("scene.zig");
 const settings_mod = @import("settings/root.zig");
 const game_mod = @import("game.zig");
+const variant_mod = @import("variant.zig");
 
 const protocol = net.protocol;
 const Game = game_mod.Game;
@@ -79,6 +88,31 @@ pub const ClientPlayer = enum { menu, own_select, asking, watch_asked, observing
 
 /// The host's session options: its lobby's.
 pub const Options = NetOptions.Choice;
+
+/// How long a game that joined from NETWORK PLAY waits for its host, outside a game, before it
+/// is its own again (CANNOT REACH THE HOST).
+pub const reach_ns: u64 = 5 * std.time.ns_per_s;
+
+/// A game's own network play while it is another host's client (`Game.home`): the host's
+/// options as they were, its variant and whether its machine had one player.
+pub const Home = struct {
+    address: [64]u8 = undefined,
+    address_len: u8 = 0,
+    build: protocol.Build,
+    data: protocol.DataId,
+    delay: ?u8,
+    log: bool,
+    variant: variant_mod.Variant,
+    one_player: bool,
+
+    fn options(self: *const Home) net.netplay.Options {
+        return .{ .role = .host, .address = self.address[0..self.address_len], .build = self.build, .data = self.data, .delay = self.delay, .log = self.log };
+    }
+};
+
+/// A change of this machine's part, due at the next network step (`update`): joining a host at
+/// an address, or back to its own game, with the notice that says why.
+pub const Switch = union(enum) { join: NetOptions.JoinAddress, home: ?Message };
 
 pub const NetPlay = struct {
     host: HostPlayer = .front,
@@ -103,6 +137,8 @@ pub const NetPlay = struct {
     /// The host's game changed otherwise than by its pads with no client in it (its settings'
     /// rules): its observers get it again at the next update.
     resync_due: bool = false,
+    /// A game that joined from NETWORK PLAY: since when its host has not been reached.
+    unreached_since: ?u64 = null,
 
     /// Whether the lobby is over a game the host's player left: the game runs on under it (it
     /// does not hold), silent, its pad playing nothing.
@@ -116,6 +152,13 @@ pub const NetPlay = struct {
 /// Once per update, after the events and the driver's update: what the sessions said, then the
 /// host's or the client's step, the waits and their messages.
 pub fn update(g: *Game, p: *platform.Platform) void {
+    if (g.net_switch) |s| {
+        g.net_switch = null;
+        switch (s) {
+            .join => |a| joinHost(g, p, a),
+            .home => |m| goHome(g, p, m),
+        }
+    }
     const np = g.netplay orelse return;
     const start_now = g.controls.pads().pad1.start;
     const start_new = start_now and !g.net.start_held;
@@ -135,6 +178,7 @@ pub fn update(g: *Game, p: *platform.Platform) void {
                 g.notify(.host_stopped);
             }
             client(g, p, np, start_new);
+            if (g.home != null) unreached(g, p, np);
         },
     }
     waits(g, p, np);
@@ -201,8 +245,13 @@ fn clientNote(g: *Game, p: *platform.Platform, np: *net.Netplay, n: net.netplay.
         .status => if (g.net.client == .asking) {
             g.net.client = .own_select;
         },
-        .refused => |r| if (refusalNotice(r)) |m| g.notify(m),
-        .left => |r| return r == .stopped,
+        .refused => |r| if (g.home != null and !np.inSession()) {
+            g.net_switch = .{ .home = refusalNotice(r) orelse .host_stopped };
+        } else if (refusalNotice(r)) |m| g.notify(m),
+        .left => |r| {
+            if (g.home != null and (r == .stopped or r == .quit)) g.net_switch = .{ .home = if (r == .stopped) .host_stopped else .host_left };
+            return r == .stopped;
+        },
         .away => |a| {
             // The end of one player's count, or another's.
             if (a.seconds != 0 or a.player == g.net.away_player) g.net.away_seconds = a.seconds;
@@ -389,6 +438,8 @@ pub fn openLobby(g: *Game, p: *platform.Platform, over_game: bool) void {
         .join_in_progress = o.join_in_progress,
         .port = np.port(),
         .port_fixed = np.portFixed(),
+        .joins = np.port() != null,
+        .join_address = g.settings.join_address,
         .serving = np.open,
         .address = if (np.open) p.netAddress() orelse .{} else .{},
         .in_game = over_game,
@@ -439,6 +490,14 @@ pub fn lobbyAction(g: *Game, p: *platform.Platform, x: *NetOptions, result: sett
             return false;
         },
         .done => switch (x.action) {
+            // This machine joins the address's host, at the next network step; it is kept.
+            .join => {
+                g.settings.join_address = x.join_address;
+                g.writeSettings(&g.settings);
+                g.net_switch = .{ .join = x.join_address };
+                g.net.host = .front;
+                return true;
+            },
             // Player 1 drops back in at a tick both machines share.
             .return_to_game => {
                 const c = g.state.setup.characters[0] orelse return false;
@@ -677,6 +736,69 @@ fn toOwnSelect(g: *Game) bool {
     return true;
 }
 
+// --- joining from NETWORK PLAY ----------------------------------------------------------------
+
+/// This machine, a host whose server is not running, becomes a client of the host at `a`: its
+/// own network play kept to go back to, its menu a client's.
+fn joinHost(g: *Game, p: *platform.Platform, a: NetOptions.JoinAddress) void {
+    const np = g.netplay orelse return;
+    if (np.role != .host or np.open or g.home != null) return;
+    var home: Home = .{
+        .build = np.config.build,
+        .data = np.config.data,
+        .delay = np.config.delay,
+        .log = np.log_enabled,
+        .variant = g.variant,
+        .one_player = g.controls.one_player,
+    };
+    if (np.address.len > home.address.len) return;
+    @memcpy(home.address[0..np.address.len], np.address);
+    home.address_len = @intCast(np.address.len);
+    var url_buf: [26]u8 = undefined;
+    const url = a.url(&url_buf);
+    np.quit(p);
+    g.startNetplay(.{ .role = .guest, .address = url, .build = home.build, .data = home.data, .log = home.log }) catch {
+        std.log.err("network play cannot join {s}: out of memory", .{url});
+        return;
+    };
+    if (home.log) std.log.info("network play: joining {s} from NETWORK PLAY", .{url});
+    g.home = home;
+    g.variant = .network;
+    // A game without content (a test pattern) has no menu to go to.
+    if (g.scene_assets != null) backToMenu(g, p);
+}
+
+/// A game that joined from NETWORK PLAY is its own again: its host left (told goodbye), its own
+/// network play back, its variant and its players, at its menu, with the notice `m`.
+fn goHome(g: *Game, p: *platform.Platform, m: ?Message) void {
+    const home = g.home orelse return;
+    if (g.netplay) |np| np.quit(p);
+    g.startNetplay(home.options()) catch {
+        std.log.err("network play cannot come back: out of memory", .{});
+        return;
+    };
+    if (home.log) std.log.info("network play: this game is its own again{s}{s}", .{ if (m != null) ": " else "", if (m) |x| @tagName(x) else "" });
+    g.home = null;
+    g.controls.one_player = home.one_player;
+    g.variant = home.variant;
+    if (g.scene_assets != null) backToMenu(g, p);
+    if (m) |x| g.notify(x);
+}
+
+/// A game that joined from NETWORK PLAY, its host not reached for `reach_ns` outside a game:
+/// its own again.
+fn unreached(g: *Game, p: *platform.Platform, np: *net.Netplay) void {
+    if (g.net_switch != null) return;
+    if (np.welcomed() or np.inSession()) {
+        g.net.unreached_since = null;
+        return;
+    }
+    const now = p.nowNs();
+    const since = g.net.unreached_since orelse now;
+    g.net.unreached_since = since;
+    if (now - since >= reach_ns) g.net_switch = .{ .home = .cannot_reach };
+}
+
 // --- both --------------------------------------------------------------------------------------
 
 /// This machine back at its menu, with its own set-up and variant (a client's came with the
@@ -729,7 +851,12 @@ pub fn escape(g: *Game, p: *platform.Platform) bool {
             .front, .lobby, .starting, .left => return g.state.inGame(),
         },
         .guest => switch (g.net.client) {
-            .menu, .after_game => return false,
+            // A game that joined from NETWORK PLAY: its own again; else the program quits.
+            .menu, .after_game => {
+                if (g.home == null) return false;
+                g.net_switch = .{ .home = null };
+                return true;
+            },
             .watch_asked => {
                 np.leaveGame(p);
                 g.net.client = .menu;
@@ -757,6 +884,7 @@ pub fn request(g: *Game, p: *platform.Platform, r: scene.NetRequest) void {
             np.askObserve(p);
             g.net.client = .watch_asked;
         },
+        .disconnect => g.net_switch = .{ .home = null },
         .name => {},
     }
 }
@@ -774,6 +902,7 @@ pub fn facts(g: *const Game) scene.Net {
         },
         .same_character = g.net.options.same_character,
         .observe_wait = g.net.client == .watch_asked,
+        .can_leave = g.home != null,
         .named = g.settings.named(),
         .name = g.settings.name,
     };

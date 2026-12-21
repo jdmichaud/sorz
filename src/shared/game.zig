@@ -399,6 +399,10 @@ pub const Game = struct {
     netplay: ?*net.Netplay = null,
     /// Network play's state on this machine (network_play.zig): the host's or the client's.
     net: network_play.NetPlay = .{},
+    /// A game that joined another from NETWORK PLAY: its own network play, which it goes back to
+    /// (network_play.zig); and the change of part due at the next network step.
+    home: ?network_play.Home = null,
+    net_switch: ?network_play.Switch = null,
     /// The variant the game plays (variant.zig), which the host chooses before the first update:
     /// in network play, the host's is both games'.
     variant: variant.Variant = .extended,
@@ -624,7 +628,7 @@ pub const Game = struct {
     }
 
     /// Writes `settings` as the record; a failure is told, and the settings stay for this run.
-    fn writeSettings(self: *Game, settings: *const settings_mod.Settings) void {
+    pub fn writeSettings(self: *Game, settings: *const settings_mod.Settings) void {
         const storage = self.config orelse return;
         settings_mod.record.save(storage, settings) catch |err| {
             std.log.warn("the settings cannot be saved: {s}", .{@errorName(err)});

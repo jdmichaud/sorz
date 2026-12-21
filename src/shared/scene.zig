@@ -118,6 +118,8 @@ pub const Net = struct {
     can_observe: bool = false,
     /// A client's wish to watch is on its way.
     observe_wait: bool = false,
+    /// A client that joined from NETWORK PLAY: its menu's DISCONNECT makes it its own again.
+    can_leave: bool = false,
     named: bool = true,
     name: [3]u8 = .{ ' ', ' ', ' ' },
     /// A client: the player it would join the host's game as (from 0: player 2 is 1), which its
@@ -125,7 +127,7 @@ pub const Net = struct {
     seat: u2 = 1,
 };
 
-pub const NetRequest = enum { network_options, observe, name };
+pub const NetRequest = enum { network_options, observe, name, disconnect };
 
 /// What the host's menu does next for network play: nothing of its own, open its lobby (as it
 /// comes back from a game with the lobby pending), or go on to the select (START GAME).

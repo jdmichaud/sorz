@@ -457,6 +457,120 @@ test "a game without content has no game to join: its network play waits in the 
     try std.testing.expect(games[1].game.isClient() and !games[0].game.isClient());
 }
 
+/// A game of the in-memory network, its own network play a host's at `port` (a native game's).
+const Machine = struct {
+    backend: AgentBackend,
+    game: sorz.Game,
+
+    fn init(m: *Machine, network: *net.memory.Network, port: []const u8, data: net.protocol.DataId) !void {
+        const gpa = std.testing.allocator;
+        m.* = .{ .backend = AgentBackend.init(gpa, .{}), .game = try sorz.Game.init(gpa, null, null) };
+        m.backend.transport = (try network.endpoint()).transport();
+        m.game.pacing = .per_update;
+        try m.game.startNetplay(.{ .role = .host, .address = port, .build = net.protocol.buildId(sorz.version.build), .data = data, .delay = 2, .log = false });
+    }
+
+    fn deinit(m: *Machine) void {
+        m.game.deinit();
+        m.backend.deinit();
+    }
+
+    fn update(m: *Machine) !void {
+        var p = m.backend.asPlatform();
+        _ = try m.game.update(&p);
+        m.backend.advance(frame_ns);
+    }
+
+    fn notice(m: *Machine) ?sorz.overlay.Message {
+        const o = m.game.overlays.find(.net_notice) orelse return null;
+        return o.net_notice.what;
+    }
+};
+
+fn runMachines(ms: []const *Machine, updates: usize) !void {
+    for (0..updates) |_| for (ms) |m| try m.update();
+}
+
+test "a game joins a host from NETWORK PLAY and is its own again: DISCONNECT, stopped, refused, unreached" {
+    var network = net.memory.Network.init(std.testing.allocator);
+    defer network.deinit();
+    var host: Machine = undefined;
+    try host.init(&network, "7000", @splat(0));
+    defer host.deinit();
+    var other: Machine = undefined;
+    try other.init(&network, "7002", @splat(1));
+    defer other.deinit();
+    var j: Machine = undefined;
+    try j.init(&network, "7001", @splat(0));
+    defer j.deinit();
+    const all = [_]*Machine{ &host, &other, &j };
+    try runMachines(&all, 2);
+    {
+        var p = host.backend.asPlatform();
+        try host.game.netplay.?.openSession(&p, true, false, true);
+        var q = other.backend.asPlatform();
+        try other.game.netplay.?.openSession(&q, true, false, true);
+    }
+    const at: sorz.settings.Settings.JoinAddress = .{ .ip = .{ 10, 0, 0, 1 }, .port = 7000 };
+
+    // Joined: a client, welcomed in the host's lobby; DISCONNECT: its own again, the host's port
+    // its own, the host without it.
+    j.game.net_switch = .{ .join = at };
+    try runMachines(&all, 30);
+    try std.testing.expect(j.game.isClient() and j.game.home != null and j.game.netplay.?.welcomed());
+    try std.testing.expectEqual(@as(usize, 1), host.game.netplay.?.peers.items.len);
+    try std.testing.expectEqual(sorz.variant.Variant.network, j.game.variant);
+    j.game.net_switch = .{ .home = null };
+    try runMachines(&all, 30);
+    try std.testing.expect(!j.game.isClient() and j.game.home == null);
+    try std.testing.expectEqualStrings("7001", j.game.netplay.?.address);
+    try std.testing.expectEqual(sorz.variant.Variant.extended, j.game.variant);
+    try std.testing.expect(!j.game.controls.one_player);
+    try std.testing.expectEqual(@as(usize, 0), host.game.netplay.?.peers.items.len);
+
+    // Joined again, the host stops its server: its own again, told.
+    j.game.net_switch = .{ .join = at };
+    try runMachines(&all, 30);
+    try std.testing.expect(j.game.isClient());
+    {
+        var p = host.backend.asPlatform();
+        host.game.netplay.?.stopSession(&p);
+    }
+    try runMachines(&all, 30);
+    try std.testing.expect(!j.game.isClient());
+    try std.testing.expectEqual(@as(?sorz.overlay.Message, .host_stopped), j.notice());
+
+    // A host of other game data refuses it: its own again, told why.
+    j.game.net_switch = .{ .join = .{ .ip = at.ip, .port = 7002 } };
+    try runMachines(&all, 30);
+    try std.testing.expect(!j.game.isClient());
+    try std.testing.expectEqual(@as(?sorz.overlay.Message, .other_data), j.notice());
+
+    // The host's server again, and it quits: its own again, told.
+    {
+        var p = host.backend.asPlatform();
+        try host.game.netplay.?.openSession(&p, true, false, true);
+    }
+    j.game.net_switch = .{ .join = at };
+    try runMachines(&all, 30);
+    try std.testing.expect(j.game.isClient() and j.game.netplay.?.welcomed());
+    {
+        var p = host.backend.asPlatform();
+        host.game.netplay.?.quit(&p);
+    }
+    try runMachines(&all, 30);
+    try std.testing.expect(!j.game.isClient());
+    try std.testing.expectEqual(@as(?sorz.overlay.Message, .host_left), j.notice());
+
+    // No host at the address: tried for five seconds, then its own again.
+    j.game.net_switch = .{ .join = .{ .ip = at.ip, .port = 7009 } };
+    try runMachines(&all, 30);
+    try std.testing.expect(j.game.isClient());
+    try runMachines(&all, 300);
+    try std.testing.expect(!j.game.isClient());
+    try std.testing.expectEqual(@as(?sorz.overlay.Message, .cannot_reach), j.notice());
+}
+
 // --- three and four machines (PLAN item 51) ------------------------------------------------------
 
 /// Updates every peer in turn (but the frozen) until each ran `ticks` ticks of a session, or

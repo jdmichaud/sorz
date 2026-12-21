@@ -92,6 +92,10 @@ pub const Message = enum {
     cannot_host,
     /// The host stopped its server: the client is back at its menu (a notice).
     host_stopped,
+    /// The host quit (a notice: a game that joined it from NETWORK PLAY is its own again).
+    host_left,
+    /// No host answered at the address joined, or it went (a notice, as `host_left`).
+    cannot_reach,
 
     pub fn text(m: Message) []const u8 {
         return switch (m) {
@@ -111,6 +115,8 @@ pub const Message = enum {
             .desynced => "THE TWO GAMES DIFFER\nTHE GAME STOPPED",
             .cannot_host => "THIS MACHINE CANNOT HOST\nITS PORT IS TAKEN",
             .host_stopped => "THE HOST STOPPED",
+            .host_left => "THE HOST LEFT",
+            .cannot_reach => "CANNOT REACH THE HOST",
         };
     }
 
@@ -143,7 +149,7 @@ pub const Message = enum {
     pub fn holds(m: Message) bool {
         return switch (m) {
             .waiting_for_player_1, .joining, .player_1_away, .player_2_away, .player_3_away, .player_4_away, .desynced => true,
-            .player_1_left, .player_2_left, .player_3_left, .player_4_left, .busy, .other_version, .other_data, .cannot_host, .host_stopped => false,
+            .player_1_left, .player_2_left, .player_3_left, .player_4_left, .busy, .other_version, .other_data, .cannot_host, .host_stopped, .host_left, .cannot_reach => false,
         };
     }
 };

@@ -153,11 +153,15 @@ pub const Menu = struct {
             .setup => {
                 turn.releasePads();
                 turn.setup.hidden_lines = false;
-                const lines = turn.policies.menuLines(turn.net.role);
-                @memcpy(self.lines[0..lines.len], lines);
-                self.line_count = @intCast(lines.len);
-                self.choice = lines[0];
-                self.previous = lines[0];
+                // DISCONNECT on a client that joined from NETWORK PLAY only.
+                var count: u8 = 0;
+                for (turn.policies.menuLines(turn.net.role)) |l| if (l != .disconnect or turn.net.can_leave) {
+                    self.lines[count] = l;
+                    count += 1;
+                };
+                self.line_count = count;
+                self.choice = self.lines[0];
+                self.previous = self.lines[0];
                 self.all_lines = turn.second_pad;
                 self.name = turn.net.name;
                 // The CPUs as the last game had them, and one at least without a second pad; its
@@ -202,6 +206,7 @@ pub const Menu = struct {
                     turn.play(a.choose);
                     switch (self.choice) {
                         .name => turn.net_request = .name,
+                        .disconnect => turn.net_request = .disconnect,
                         .observe => {
                             turn.net_request = .observe;
                             self.phase = .observing;
@@ -264,7 +269,7 @@ pub const Menu = struct {
                     turn.net_request = .network_options;
                     self.phase = .network;
                 },
-                .name, .observe => unreachable,
+                .name, .observe, .disconnect => unreachable,
                 .options => {
                     const p2 = turn.pads.pad2;
                     const code: input.Pad = .{ .a = true, .b = true, .c = true, .right = true };
@@ -388,6 +393,7 @@ pub const Menu = struct {
                 .network_play => "NETWORK PLAY",
                 .join => "JOIN",
                 .observe => "OBSERVE",
+                .disconnect => "DISCONNECT",
                 .name => std.fmt.bufPrint(&buf, "NAME  {s}", .{&self.name}) catch unreachable,
                 else => unreachable,
             };

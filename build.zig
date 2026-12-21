@@ -786,7 +786,8 @@ pub fn build(b: *std.Build) void {
     // joins at the select and mid-round, a guest leaving and another joining, a third turned away,
     // a dropped connection, a planted difference named; with three and four machines too), and
     // two, three and four agent hosts over WebSockets (tools/check_netplay.sh, check_netplay_many.sh:
-    // the host alone into round 1, the guests joining mid-round, the same state and sound).
+    // the host alone into round 1, the guests joining mid-round, the same state and sound; and
+    // check_netplay_join.sh: the second game joining from NETWORK PLAY).
     // `-Dnetplay-only=FLOW,...` runs some of the flows.
     const netplay_check_step = b.step("netplay-check", "Play network play's flows on the content of -Drom=ROM: own menus, joins at the select and mid-round, leaving, a dropped connection, a planted difference, with 2 to 4 machines; 2, 3 and 4 agent hosts over WebSockets");
     const netplay_only = b.option([]const u8, "netplay-only", "netplay-check: the flows to run (comma-separated: own_menus, select, round, away, difference, select_four...)");
@@ -819,9 +820,18 @@ pub fn build(b: *std.Build) void {
             netplay_check.expectExitCode(0);
             netplay_check.has_side_effects = true;
             netplay_check_step.dependOn(&netplay_check.step);
+            // A game joining another from NETWORK PLAY (tools/check_netplay_join.sh), after it:
+            // their ports apart.
+            const join_check = b.addSystemCommand(&.{ "sh", "tools/check_netplay_join.sh" });
+            join_check.addArtifactArg(agent_exe);
+            join_check.addArg(rom);
+            join_check.expectExitCode(0);
+            join_check.has_side_effects = true;
+            join_check.step.dependOn(&netplay_check.step);
+            netplay_check_step.dependOn(&join_check.step);
             // Three and four agent hosts over WebSockets (tools/check_netplay_many.sh), one after
             // the other: their ports apart.
-            var before: *std.Build.Step = &netplay_check.step;
+            var before: *std.Build.Step = &join_check.step;
             for ([_][]const u8{ "3", "4" }) |n| {
                 const many = b.addSystemCommand(&.{ "sh", "tools/check_netplay_many.sh" });
                 many.addArtifactArg(agent_exe);
