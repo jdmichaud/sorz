@@ -54,6 +54,10 @@
 //! for `reach_ns` outside a game. The change is made at the next update's network step, never
 //! inside the driver's calls.
 //!
+//! **The games on the network** (`heard`, `lists`, `announce`): while its session is open, a
+//! native host sends a beacon once a second (net/beacon.zig); while JOIN A GAME shows, this
+//! machine hears them and lists the games, a game not heard for `forget_ns` gone.
+//!
 //! **The offer**: what the host's game takes (`statusOf`, the status its clients hear, and
 //! `takes`, the join it takes, from one reading): a place free among the network options'
 //! PLAYERS (2 to 4: DESIGN.md 10.7, E4), the first (player 2, then 3, then 4) that no client
@@ -92,6 +96,14 @@ pub const Options = NetOptions.Choice;
 /// How long a game that joined from NETWORK PLAY waits for its host, outside a game, before it
 /// is its own again (CANNOT REACH THE HOST).
 pub const reach_ns: u64 = 5 * std.time.ns_per_s;
+/// A host's beacons are sent this often, and a game not heard for `forget_ns` leaves the list.
+pub const announce_ns: u64 = std.time.ns_per_s;
+pub const forget_ns: u64 = 3 * std.time.ns_per_s;
+/// The games heard that the list keeps, its first `NetOptions.max_found` shown.
+const max_heard = 8;
+
+/// A game heard: its sender's address, its beacon, when it was last heard.
+const Heard = struct { ip: [4]u8, beacon: net.beacon.Beacon, at_ns: u64 };
 
 /// A game's own network play while it is another host's client (`Game.home`): the host's
 /// options as they were, its variant and whether its machine had one player.
@@ -139,6 +151,13 @@ pub const NetPlay = struct {
     resync_due: bool = false,
     /// A game that joined from NETWORK PLAY: since when its host has not been reached.
     unreached_since: ?u64 = null,
+    /// The games heard on the network, in the order they came; whether the platform hears; the
+    /// host's next beacon.
+    heard: [max_heard]Heard = undefined,
+    heard_count: u8 = 0,
+    hearing: bool = false,
+    hear_refused: bool = false,
+    announce_at: u64 = 0,
 
     /// Whether the lobby is over a game the host's player left: the game runs on under it (it
     /// does not hold), silent, its pad playing nothing.
@@ -170,7 +189,10 @@ pub fn update(g: *Game, p: *platform.Platform) void {
     };
     np.clearNotes();
     switch (np.role) {
-        .host => host(g, p, np),
+        .host => {
+            host(g, p, np);
+            announce(g, p, np);
+        },
         .guest => {
             // THE HOST STOPPED: back to the menu from wherever the client was.
             if (stopped) {
@@ -525,7 +547,22 @@ pub fn lobbyAction(g: *Game, p: *platform.Platform, x: *NetOptions, result: sett
 pub fn lists(g: *Game, p: *platform.Platform) void {
     const np = g.netplay orelse return;
     if (np.role != .host) return;
-    if (lobbyOf(g)) |x| {
+    const lobby = lobbyOf(g);
+    hear(g, p, if (lobby) |x| x.joins and !x.serving and !x.in_game else false);
+    if (lobby) |x| {
+        if (g.net.hearing) {
+            forget(g, p.nowNs());
+            var found: [NetOptions.max_found]NetOptions.Found = undefined;
+            const n = @min(g.net.heard_count, found.len);
+            for (g.net.heard[0..n], found[0..n]) |*h, *f| f.* = foundOf(h, np);
+            const same = x.found_count == n and for (x.found[0..n], found[0..n]) |a, b| {
+                if (!std.meta.eql(a, b)) break false;
+            } else true;
+            if (!same) {
+                x.setFound(found[0..n]);
+                g.overlay_dirty = true;
+            }
+        }
         if (!std.meta.eql(x.choice(), g.net.options)) {
             g.net.options = x.choice();
             if (np.open) np.setOptions(p, g.net.options.observers, g.net.options.same_character, g.net.options.join_in_progress);
@@ -736,6 +773,91 @@ fn toOwnSelect(g: *Game) bool {
     return true;
 }
 
+// --- the games on the network ------------------------------------------------------------------
+
+/// The host's beacon, once every `announce_ns` while its session is open: a native host's, at
+/// a port of every interface (a host on its loopback alone can't be reached by another machine).
+fn announce(g: *Game, p: *platform.Platform, np: *net.Netplay) void {
+    if (!np.open) return;
+    const port = np.port() orelse return;
+    const a = platform.parseListenAddress(np.address) catch return;
+    if (std.mem.startsWith(u8, a.host, "127.") or std.ascii.eqlIgnoreCase(a.host, "localhost") or std.mem.eql(u8, a.host, "::1")) return;
+    const now = p.nowNs();
+    if (now < g.net.announce_at) return;
+    g.net.announce_at = now + announce_ns;
+    const st = np.statusFor();
+    const b: net.beacon.Beacon = .{
+        .data = np.config.data[0..8].*,
+        .port = port,
+        .name = g.settings.name,
+        .places = g.net.options.places,
+        .players = @intCast(@min(1 + np.memberCount(), g.net.options.places)),
+        .game = st.game,
+        .place = st.place,
+        .observers = st.observers and st.game != .none,
+    };
+    var buf: [net.beacon.len]u8 = undefined;
+    p.netAnnounce(b.encode(&buf)) catch {};
+}
+
+/// The platform hears the beacons while JOIN A GAME shows (`on`), and not otherwise; the games
+/// heard are forgotten as it stops.
+fn hear(g: *Game, p: *platform.Platform, on: bool) void {
+    // Once refused (the port another program's, no UDP), not asked again until JOIN A GAME goes.
+    if (!on) g.net.hear_refused = false;
+    if (on == g.net.hearing or (on and g.net.hear_refused)) return;
+    p.netHear(on) catch |err| {
+        if (on and err != error.Unsupported) std.log.warn("network play cannot hear the games on the network: {s}", .{@errorName(err)});
+        g.net.hearing = false;
+        g.net.hear_refused = on;
+        return;
+    };
+    g.net.hearing = on;
+    if (!on) g.net.heard_count = 0;
+}
+
+/// A beacon heard: its game listed, or its line brought up to date (anything else is dropped).
+pub fn heard(g: *Game, time_ns: u64, h: platform.Event.NetHeard) void {
+    if (!g.net.hearing) return;
+    const b = net.beacon.Beacon.decode(h.bytes) orelse return;
+    const list = g.net.heard[0..g.net.heard_count];
+    for (list) |*x| if (std.mem.eql(u8, &x.ip, &h.from) and x.beacon.port == b.port) {
+        x.beacon = b;
+        x.at_ns = time_ns;
+        return;
+    };
+    if (g.net.heard_count == max_heard) return;
+    g.net.heard[g.net.heard_count] = .{ .ip = h.from, .beacon = b, .at_ns = time_ns };
+    g.net.heard_count += 1;
+    std.log.info("network play: a game heard at {d}.{d}.{d}.{d}:{d}", .{ h.from[0], h.from[1], h.from[2], h.from[3], b.port });
+}
+
+/// The games not heard for `forget_ns` leave the list, the others keeping their order.
+fn forget(g: *Game, now_ns: u64) void {
+    var kept: u8 = 0;
+    for (g.net.heard[0..g.net.heard_count]) |x| if (now_ns -| x.at_ns < forget_ns) {
+        g.net.heard[kept] = x;
+        kept += 1;
+    };
+    g.net.heard_count = kept;
+}
+
+/// A game heard as JOIN A GAME shows it: what this machine can do there.
+fn foundOf(h: *const Heard, np: *const net.Netplay) NetOptions.Found {
+    const b = &h.beacon;
+    const can: NetOptions.Found.Can = if (b.protocol != protocol.version)
+        .other_version
+    else if (!std.mem.eql(u8, &b.data, np.config.data[0..8]))
+        .other_data
+    else if (b.place)
+        .join
+    else if (b.observers)
+        .observe
+    else
+        .full;
+    return .{ .ip = h.ip, .port = b.port, .name = b.name, .players = b.players, .places = b.places, .game = b.game, .can = can };
+}
+
 // --- joining from NETWORK PLAY ----------------------------------------------------------------
 
 /// This machine, a host whose server is not running, becomes a client of the host at `a`: its
@@ -756,6 +878,7 @@ fn joinHost(g: *Game, p: *platform.Platform, a: NetOptions.JoinAddress) void {
     home.address_len = @intCast(np.address.len);
     var url_buf: [26]u8 = undefined;
     const url = a.url(&url_buf);
+    hear(g, p, false);
     np.quit(p);
     g.startNetplay(.{ .role = .guest, .address = url, .build = home.build, .data = home.data, .log = home.log }) catch {
         std.log.err("network play cannot join {s}: out of memory", .{url});

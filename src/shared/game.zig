@@ -1122,6 +1122,11 @@ pub const Game = struct {
                     continue;
                 }
                 if (self.netplay) |np| if (np.handle(p, e)) continue;
+                // A beacon, for NETWORK PLAY's list, whatever screen is open.
+                if (e.payload == .net_heard) {
+                    network_play.heard(self, e.time_ns, e.payload.net_heard);
+                    continue;
+                }
                 if (self.moves != null) {
                     self.movesEvent(e, p);
                     continue;

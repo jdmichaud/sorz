@@ -571,6 +571,54 @@ test "a game joins a host from NETWORK PLAY and is its own again: DISCONNECT, st
     try std.testing.expectEqual(@as(?sorz.overlay.Message, .cannot_reach), j.notice());
 }
 
+test "the games on the network: a host's beacon heard in NETWORK PLAY, listed, forgotten once it stops" {
+    var network = net.memory.Network.init(std.testing.allocator);
+    defer network.deinit();
+    var host: Machine = undefined;
+    try host.init(&network, "7000", @splat(0));
+    defer host.deinit();
+    var other: Machine = undefined;
+    try other.init(&network, "7002", @splat(1));
+    defer other.deinit();
+    var j: Machine = undefined;
+    try j.init(&network, "7001", @splat(0));
+    defer j.deinit();
+    const all = [_]*Machine{ &host, &other, &j };
+    try runMachines(&all, 2);
+    {
+        var p = host.backend.asPlatform();
+        try host.game.netplay.?.openSession(&p, true, false, true);
+        // A place free, as the real game's host says at its menu (this one, without content,
+        // has no step of its own).
+        host.game.netplay.?.setStatus(&p, .{ .place = true, .next_place = 1 });
+        var q = other.backend.asPlatform();
+        try other.game.netplay.?.openSession(&q, true, false, true);
+    }
+    // The lobby as NETWORK PLAY opens it (a game without content has no panel to open it on).
+    j.game.overlays.push(.{ .net_options = (sorz.settings.net_screens.NetOptions{ .port = 7001, .joins = true }).open() });
+    // Within two seconds both are heard, in their order: the first to be joined, the other of
+    // other data. The lobby's line keeps the hosts' names and players.
+    try runMachines(&all, 120);
+    const lobby = &j.game.overlays.find(.net_options).?.net_options;
+    try std.testing.expectEqual(@as(u8, 2), lobby.found_count);
+    var by_port: [2]sorz.settings.net_screens.NetOptions.Found = undefined;
+    for (lobby.found[0..2]) |f| by_port[if (f.port == 7000) 0 else 1] = f;
+    try std.testing.expectEqual(sorz.settings.net_screens.NetOptions.Found.Can.join, by_port[0].can);
+    try std.testing.expectEqual(sorz.settings.net_screens.NetOptions.Found.Can.other_data, by_port[1].can);
+    try std.testing.expectEqual(@as(u8, 1), by_port[0].players);
+    try std.testing.expectEqualSlices(u8, &.{ 10, 0, 0, 1 }, &by_port[0].ip);
+    // A machine whose JOIN A GAME is not shown hears nothing: the hosts' lists are empty.
+    try std.testing.expect(!host.game.net.hearing and host.game.net.heard_count == 0);
+    // The other host stops: forgotten after three seconds, the first kept.
+    {
+        var q = other.backend.asPlatform();
+        other.game.netplay.?.stopSession(&q);
+    }
+    try runMachines(&all, 240);
+    try std.testing.expectEqual(@as(u8, 1), lobby.found_count);
+    try std.testing.expectEqual(@as(u16, 7000), lobby.found[0].port);
+}
+
 // --- three and four machines (PLAN item 51) ------------------------------------------------------
 
 /// Updates every peer in turn (but the frozen) until each ran `ticks` ticks of a session, or

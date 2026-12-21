@@ -772,7 +772,7 @@ pub const Netplay = struct {
     // --- the host's lobby: its status, joins, observers --------------------------------------
 
     /// The host's status with the driver's word on its session.
-    fn statusFor(self: *const Netplay) protocol.Status {
+    pub fn statusFor(self: *const Netplay) protocol.Status {
         var s = self.status;
         s.open = self.open;
         // The game says whether it has room for another player (`status.place`, and the place);
