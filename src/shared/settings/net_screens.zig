@@ -3,8 +3,11 @@
 //! a client's name entry.
 //!
 //! - **The network options**: on a native game whose server is not running, JOIN A GAME first:
-//!   ADDRESS (the host's, IPv4 and port, the last one joined at first) and JOIN (this machine
-//!   becomes that host's client: network_play.zig). A, B or C on ADDRESS edits it a digit at a
+//!   the games heard on the local network (up to three, each with its player's name, its players
+//!   and places, what it does, and JOIN, OBSERVE or why it can't be entered: a game that can't is
+//!   plain and the cursor passes it; A, B, C or START on one joins it), ADDRESS (the host's, IPv4
+//!   and port, the last one joined at first) and JOIN (this machine becomes that host's client:
+//!   network_play.zig). A, B or C on ADDRESS edits it a digit at a
 //!   time, as PORT is edited (a number past 255 is 255); A, B, C or START on JOIN joins. Then HOST
 //!   A GAME: PLAYERS (2 to 4: the places of the game, one player a machine, the
 //!   host's player 1; DESIGN.md 10.7, E4), PORT (the native host's, which it listens at once its
@@ -34,6 +37,7 @@
 const std = @import("std");
 const platform = @import("../platform.zig");
 const netplay = @import("../net/netplay.zig");
+const protocol = @import("../net/protocol.zig");
 const input = @import("../input.zig");
 const panel_mod = @import("../panel.zig");
 const record = @import("record.zig");
@@ -114,6 +118,9 @@ pub const NetOptions = struct {
     join_address: JoinAddress = .{},
     editing_address: ?u5 = null,
     address_before: JoinAddress = .{},
+    /// The games heard on the network, in the order they came (`setFound`).
+    found: [max_found]Found = undefined,
+    found_count: u8 = 0,
     /// The players of the game, the host's among them (2 to 4).
     places: u8 = 2,
     observers: bool = true,
@@ -140,9 +147,87 @@ pub const NetOptions = struct {
     /// The players of this machine, whose keys work the screen.
     players: usize = 1,
 
-    pub const Row = enum(u8) { address, join, players, port, observers, same_character, join_in_progress, server, game, exit };
+    pub const Row = enum(u8) { found_0, found_1, found_2, address, join, players, port, observers, same_character, join_in_progress, server, game, exit };
     pub const Action = enum { start_server, stop_server, start_game, return_to_game, join };
     pub const JoinAddress = Settings.JoinAddress;
+
+    /// The games JOIN A GAME lists at most.
+    pub const max_found = 3;
+
+    /// A game heard on the network, as JOIN A GAME shows it.
+    pub const Found = struct {
+        ip: [4]u8,
+        port: u16,
+        name: [3]u8,
+        players: u8,
+        places: u8,
+        game: protocol.Status.Game,
+        can: Can,
+
+        /// What this machine can do there: JOIN (a player's place is free), OBSERVE, nothing
+        /// (FULL), or nothing since the game differs (OTHER VERSION: another protocol; OTHER
+        /// DATA).
+        pub const Can = enum { join, observe, full, other_version, other_data };
+
+        pub fn same(a: *const Found, b: *const Found) bool {
+            return std.mem.eql(u8, &a.ip, &b.ip) and a.port == b.port;
+        }
+
+        pub fn enters(f: *const Found) bool {
+            return f.can == .join or f.can == .observe;
+        }
+
+        /// Its line from its name to its state: `JDM 1/2 MENU`, a name not given `---`.
+        fn line(f: *const Found, buf: *[24]u8) []const u8 {
+            const name: []const u8 = if (f.name[0] == ' ') "---" else &f.name;
+            const what: []const u8 = switch (f.game) {
+                .none => "MENU",
+                .select => "SELECT",
+                .play => "IN GAME",
+            };
+            return std.fmt.bufPrint(buf, "{s} {d}/{d} {s}", .{ name, f.players, f.places, what }) catch unreachable;
+        }
+
+        fn canText(f: *const Found) []const u8 {
+            return switch (f.can) {
+                .join => "JOIN",
+                .observe => "OBSERVE",
+                .full => "FULL",
+                .other_version => "OTHER VERSION",
+                .other_data => "OTHER DATA",
+            };
+        }
+    };
+
+    /// The games heard now, in their order (at most `max_found`). The cursor on a game stays on
+    /// it; on a game gone, it goes to the line now there, or the next it takes.
+    pub fn setFound(self: *NetOptions, games: []const Found) void {
+        const n = @min(games.len, max_found);
+        const at = foundIndex(self.row);
+        const was: ?Found = if (at) |i| (if (i < self.found_count) self.found[i] else null) else null;
+        @memcpy(self.found[0..n], games[0..n]);
+        self.found_count = @intCast(n);
+        const i = at orelse return;
+        if (was) |w| for (self.found[0..n], 0..) |*f, j| if (f.same(&w) and f.enters()) {
+            self.row = foundRow(j);
+            return;
+        };
+        self.row = foundRow(i);
+        if (!self.takes(self.row)) self.move(1);
+    }
+
+    fn foundIndex(r: Row) ?usize {
+        return switch (r) {
+            .found_0 => 0,
+            .found_1 => 1,
+            .found_2 => 2,
+            else => null,
+        };
+    }
+
+    fn foundRow(i: usize) Row {
+        return @fromBackingInt(@intCast(@backingInt(Row.found_0) + i));
+    }
     /// The clients the screen lists.
     pub const max_clients = 8;
 
@@ -217,7 +302,7 @@ pub const NetOptions = struct {
             .down => self.move(1),
             .left, .right => self.change(nav == .right),
             .choose => switch (self.row) {
-                .server, .game, .exit, .join => return self.act(self.row),
+                .server, .game, .exit, .join, .found_0, .found_1, .found_2 => return self.act(self.row),
                 .address => {
                     self.address_before = self.join_address;
                     self.editing_address = 0;
@@ -230,7 +315,7 @@ pub const NetOptions = struct {
             },
             // On an action, START is A there; on a value, START GAME.
             .start => return self.act(switch (self.row) {
-                .server, .exit, .join => self.row,
+                .server, .exit, .join, .found_0, .found_1, .found_2 => self.row,
                 else => .game,
             }),
             .back => return .cancel,
@@ -252,6 +337,14 @@ pub const NetOptions = struct {
             },
             .join => {
                 if (!self.takes(.join)) return .stay;
+                self.action = .join;
+                return .done;
+            },
+            // A game heard: joined at its address, which ADDRESS takes.
+            .found_0, .found_1, .found_2 => {
+                if (!self.takes(r)) return .stay;
+                const f = &self.found[foundIndex(r).?];
+                self.join_address = .{ .ip = f.ip, .port = f.port };
                 self.action = .join;
                 return .done;
             },
@@ -279,6 +372,7 @@ pub const NetOptions = struct {
             .same_character => self.places != max_places,
             .game => !self.in_game or self.can_return,
             .address, .join => self.joinShown(),
+            .found_0, .found_1, .found_2 => self.joinShown() and foundIndex(r).? < self.found_count and self.found[foundIndex(r).?].enters(),
             else => true,
         };
     }
@@ -352,9 +446,11 @@ pub const NetOptions = struct {
         const join = self.joinShown();
         for (std.enums.values(Row)) |x| {
             if (x == .port and self.port == null) continue;
-            if ((x == .address or x == .join) and !join) continue;
-            // JOIN A GAME's heading above ADDRESS, a blank and HOST A GAME's above PLAYERS.
-            if (join and x == .address) row += 1;
+            const join_row = x == .address or x == .join or foundIndex(x) != null;
+            if (join_row and !join) continue;
+            // JOIN A GAME's heading above the games heard (three rows, whether there are or
+            // not), a blank and HOST A GAME's above PLAYERS.
+            if (join and x == .found_0) row += 1;
             if (join and x == .players) row += 2;
             if (x == .server) row += 1;
             if (x == r) return row;
@@ -376,8 +472,17 @@ pub const NetOptions = struct {
         var join_buf: [21]u8 = undefined;
         const join = self.joinShown();
         if (join) {
-            try p.text(label_col, self.rowOf(.address) - 1, "JOIN A GAME", .plain);
+            try p.text(label_col, self.rowOf(.found_0) - 1, "JOIN A GAME", .plain);
             try p.text(label_col, self.rowOf(.players) - 1, "HOST A GAME", .plain);
+            if (self.found_count == 0) try p.text(label_col, self.rowOf(.found_0), "NO GAME FOUND YET", .plain);
+            for (self.found[0..self.found_count], 0..) |*f, i| {
+                const r = foundRow(i);
+                // A game that can't be entered: plain, never chosen.
+                const tone: panel_mod.Tone = if (!f.enters()) .plain else if (r == self.row) .bright else .dim;
+                var buf: [24]u8 = undefined;
+                try p.text(label_col, self.rowOf(r), f.line(&buf), tone);
+                try p.text(value_col, self.rowOf(r), f.canText(), tone);
+            }
         }
         const rows = [_]struct { Row, []const u8, ?[]const u8 }{
             .{ .address, "ADDRESS", self.join_address.text(&join_buf) },
@@ -435,7 +540,7 @@ pub const NetOptions = struct {
             }
         }
         if (self.editing != null or self.editing_address != null) return;
-        const action = self.row == .server or self.row == .game or self.row == .exit or self.row == .join;
+        const action = self.row == .server or self.row == .game or self.row == .exit or self.row == .join or foundIndex(self.row) != null;
         const col: i32 = if (action) label_col - 1 else if (self.row == .address) address_col - 1 else value_col - 1;
         if (arrow) p.arrowAt(col, @intCast(self.rowOf(self.row)));
     }
@@ -615,8 +720,8 @@ test "JOIN A GAME: ADDRESS edited a digit at a time, JOIN joins; gone while serv
     try testing.expectEqual(NetOptions.Row.port, o.row);
     for (0..3) |_| _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.address, o.row);
-    try testing.expectEqual(@as(usize, 6), o.rowOf(.address));
-    try testing.expectEqual(@as(usize, 10), o.rowOf(.players));
+    try testing.expectEqual(@as(usize, 9), o.rowOf(.address));
+    try testing.expectEqual(@as(usize, 13), o.rowOf(.players));
     _ = o.handle(&s, key(.z));
     try testing.expectEqual(@as(?u5, 0), o.editing_address);
     // 192 with its first digit up is past 255: 255. Left round to the port's last digit, up: 8001.
@@ -657,11 +762,46 @@ test "JOIN A GAME: ADDRESS edited a digit at a time, JOIN joins; gone while serv
     o.row = .server;
     o.served(false, true, null);
     try testing.expectEqual(NetOptions.Row.server, o.row);
-    try testing.expectEqual(@as(usize, 6), o.rowOf(.address));
+    try testing.expectEqual(@as(usize, 9), o.rowOf(.address));
     // A machine that cannot join (a page) has no such part.
     const page = (NetOptions{}).open();
     try testing.expectEqual(NetOptions.Row.observers, page.row);
     try testing.expectEqual(@as(usize, 5), page.rowOf(.players));
+}
+
+test "the games heard: listed in their order, the cursor kept on its game, one that can't be entered passed" {
+    const s: Settings = .{};
+    const game = struct {
+        fn of(last: u8, can: NetOptions.Found.Can) NetOptions.Found {
+            return .{ .ip = .{ 192, 168, 1, last }, .port = 8000, .name = "JDM".*, .players = 1, .places = 2, .game = .none, .can = can };
+        }
+    };
+    var o = (NetOptions{ .port = 8000, .joins = true }).open();
+    // Up from PORT: PLAYERS, JOIN, ADDRESS, then the games from the last (one that cannot be
+    // entered passed).
+    o.setFound(&.{ game.of(10, .join), game.of(11, .other_version), game.of(12, .observe) });
+    for (0..4) |_| _ = o.handle(&s, key(.up));
+    try testing.expectEqual(NetOptions.Row.found_2, o.row);
+    _ = o.handle(&s, key(.up));
+    try testing.expectEqual(NetOptions.Row.found_0, o.row);
+    // A game comes before it, another goes: the cursor stays on its game.
+    o.setFound(&.{ game.of(9, .join), game.of(10, .join), game.of(12, .observe) });
+    try testing.expectEqual(NetOptions.Row.found_1, o.row);
+    // Its game goes: the cursor on the line now there; the last gone, the next it takes.
+    o.setFound(&.{ game.of(9, .join), game.of(12, .observe) });
+    try testing.expectEqual(NetOptions.Row.found_1, o.row);
+    o.setFound(&.{game.of(9, .join)});
+    try testing.expectEqual(NetOptions.Row.address, o.row);
+    // A game chosen: joined at its address, which ADDRESS takes.
+    o.setFound(&.{ game.of(9, .join), game.of(13, .full) });
+    o.row = .found_0;
+    try testing.expectEqual(Result.done, o.handle(&s, key(.z)));
+    try testing.expectEqual(NetOptions.Action.join, o.action);
+    try testing.expectEqual(NetOptions.JoinAddress{ .ip = .{ 192, 168, 1, 9 }, .port = 8000 }, o.join_address);
+    // At most three; the rows the same whether there are games or not.
+    o.setFound(&.{ game.of(1, .join), game.of(2, .join), game.of(3, .join), game.of(4, .join) });
+    try testing.expectEqual(@as(u8, 3), o.found_count);
+    try testing.expectEqual(@as(usize, 9), o.rowOf(.address));
 }
 
 test "the name entry: letters up and down, the cursor round, A keeps it" {
