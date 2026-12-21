@@ -226,6 +226,8 @@ pub const Session = struct {
     lost_at: ?u64 = null,
     /// The client's player's name (the host's session, from its hello).
     peer_name: protocol.Name = .{ ' ', ' ', ' ' },
+    /// The host's: the client's build, from its hello (another build plays: `onHello`).
+    peer_build: protocol.Build = @splat(0),
     /// Where the client's player is in its own game (the host's, from `where`), and where the
     /// client last said (the client's; null: not said on this connection).
     peer_where: protocol.Where = .{},
@@ -581,10 +583,12 @@ pub const Session = struct {
 
     fn onHello(self: *Session, h: protocol.Hello, now_ns: u64) Verdict {
         if (self.config.role != .host or self.welcomed) return .unexpected;
+        // Another build plays (the user, 2026-12-21): the protocol says how the messages read
+        // and the data what the game is; a build whose game plays otherwise is caught by the
+        // states' checks (THE TWO GAMES DIFFER), and one whose state's form differs by the join,
+        // which does not load. Its build is kept, for the log.
         const reason: ?protocol.RejectReason = if (h.protocol != protocol.version)
             .protocol
-        else if (!std.mem.eql(u8, &h.build, &self.config.build))
-            .build
         else if (!std.mem.eql(u8, &h.data, &self.config.data))
             .data
         else
@@ -595,6 +599,7 @@ pub const Session = struct {
             return .refused;
         }
         self.peer_name = h.name;
+        self.peer_build = h.build;
         const resumable = h.session != 0 and h.session == self.id and self.phase == .playing and self.leaving == null and
             h.resume_from <= self.local_count and self.local_count - h.resume_from < window;
         if (resumable) {
@@ -1896,17 +1901,25 @@ test "a join at the select that came too late: the guest chooses, then joins the
     try testing.expectEqual(@as(?u8, 0), host.join_asked);
 }
 
-test "different versions, builds or data are refused" {
-    for ([_]protocol.RejectReason{ .protocol, .build, .data }) |reason| {
+test "another build is welcomed, its build kept; another protocol or other data refused" {
+    {
         var host = try testSession(.host, 2);
         defer host.deinit();
         var guest = try testSession(.guest, null);
         defer guest.deinit();
-        switch (reason) {
-            .build => guest.config.build = protocol.buildId("other"),
-            .data => guest.config.data = @splat(2),
-            else => {},
-        }
+        guest.config.build = protocol.buildId("other");
+        host.connectedAt(0);
+        guest.connectedAt(0);
+        try testing.expect(pump(&guest, &host, 0) != .refused);
+        try testing.expect(!host.close_requested);
+        try testing.expectEqualStrings("other", protocol.buildText(&host.peer_build));
+    }
+    for ([_]protocol.RejectReason{ .protocol, .data }) |reason| {
+        var host = try testSession(.host, 2);
+        defer host.deinit();
+        var guest = try testSession(.guest, null);
+        defer guest.deinit();
+        if (reason == .data) guest.config.data = @splat(2);
         host.connectedAt(0);
         guest.connectedAt(0);
         if (reason == .protocol) {

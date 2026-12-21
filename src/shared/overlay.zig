@@ -81,8 +81,11 @@ pub const Message = enum {
     player_4_left,
     /// The host has as many clients as it takes (a notice).
     busy,
-    /// The other machine plays another build or other game data (a notice).
-    other_game,
+    /// The host runs another version of sorz: another protocol, or a game whose form this one
+    /// does not read (a notice).
+    other_version,
+    /// The host plays other game data: another content tree, a mod (a notice).
+    other_data,
     /// The two games differ: the session stopped, and the game with it.
     desynced,
     /// The host cannot listen at its port (a notice).
@@ -103,7 +106,8 @@ pub const Message = enum {
             .player_3_left => "PLAYER 3 LEFT",
             .player_4_left => "PLAYER 4 LEFT",
             .busy => "THE HOST HAS NO ROOM FOR YOU",
-            .other_game => "THE OTHER GAME IS NOT THIS ONE",
+            .other_version => "THE HOST RUNS ANOTHER\nVERSION OF SORZ",
+            .other_data => "THE HOST HAS OTHER\nGAME DATA",
             .desynced => "THE TWO GAMES DIFFER\nTHE GAME STOPPED",
             .cannot_host => "THIS MACHINE CANNOT HOST\nITS PORT IS TAKEN",
             .host_stopped => "THE HOST STOPPED",
@@ -139,7 +143,7 @@ pub const Message = enum {
     pub fn holds(m: Message) bool {
         return switch (m) {
             .waiting_for_player_1, .joining, .player_1_away, .player_2_away, .player_3_away, .player_4_away, .desynced => true,
-            .player_1_left, .player_2_left, .player_3_left, .player_4_left, .busy, .other_game, .cannot_host, .host_stopped => false,
+            .player_1_left, .player_2_left, .player_3_left, .player_4_left, .busy, .other_version, .other_data, .cannot_host, .host_stopped => false,
         };
     }
 };

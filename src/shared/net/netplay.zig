@@ -704,7 +704,13 @@ pub const Netplay = struct {
         const s = &peer.session;
         const who: []const u8 = if (self.role == .host) &s.peer_name else "the host";
         switch (n) {
-            .welcomed => log.info("{s} welcomed: input delay {d} ticks", .{ if (self.role == .host) who else "this client", s.delay }),
+            .welcomed => {
+                log.info("{s} welcomed: input delay {d} ticks", .{ if (self.role == .host) who else "this client", s.delay });
+                if (self.role == .host and !std.mem.eql(u8, &s.peer_build, &s.config.build)) log.info(
+                    "{s} runs build {s}, this host {s}: they play together while their games agree",
+                    .{ who, protocol.buildText(&s.peer_build), protocol.buildText(&s.config.build) },
+                );
+            },
             .started => |st| if (st.resumed) {
                 log.info("the session resumes at tick {d}", .{st.tick});
             } else log.info("a session starts at tick {d}: the host's game{s}, input delay {d} ticks", .{ st.tick, if (self.role == .host) "" else ", loaded", st.delay }),
@@ -743,7 +749,7 @@ pub const Netplay = struct {
     pub fn refusal(r: protocol.RejectReason) []const u8 {
         return switch (r) {
             .protocol => "another protocol version",
-            .build => "another build of the game",
+            .build => "another build of the game (a host of an earlier sorz)",
             .data => "other game data (each player needs the same ROM or game directory)",
             .busy => "the host has too many clients",
             .malformed => "a message out of the protocol",

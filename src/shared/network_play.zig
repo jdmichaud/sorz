@@ -201,7 +201,7 @@ fn clientNote(g: *Game, p: *platform.Platform, np: *net.Netplay, n: net.netplay.
         .status => if (g.net.client == .asking) {
             g.net.client = .own_select;
         },
-        .refused => |r| if (r != .stopped) g.notify(if (r == .busy) .busy else .other_game),
+        .refused => |r| if (refusalNotice(r)) |m| g.notify(m),
         .left => |r| return r == .stopped,
         .away => |a| {
             // The end of one player's count, or another's.
@@ -640,9 +640,10 @@ pub fn taken(g: *const Game) u8 {
 fn loadGame(g: *Game, p: *platform.Platform, np: *net.Netplay, as: ClientPlayer) void {
     if (g.net.own_setup == null) g.net.own_setup = g.state.setup;
     g.takeGame(p, np.gameForm()) catch |err| {
-        std.log.err("the host's game does not load ({s}): this client leaves it", .{@errorName(err)});
+        std.log.err("the host's game does not load ({s}): another version of sorz; this client leaves it", .{@errorName(err)});
         np.leaveGame(p);
         backToMenu(g, p);
+        g.notify(.other_version);
         return;
     };
     g.net.client = as;
@@ -869,6 +870,28 @@ fn waits(g: *Game, p: *platform.Platform, np: *net.Netplay) void {
         else => {},
     };
     g.showWait(message, seconds);
+}
+
+/// The notice of a refusal by the host, if one is told: a stopped host's is not (the client tries
+/// again).
+fn refusalNotice(r: protocol.RejectReason) ?overlay.Message {
+    return switch (r) {
+        .stopped => null,
+        .busy => .busy,
+        .data => .other_data,
+        // Another protocol, or a host of an earlier sorz, which refused another build, or a
+        // message it did not read.
+        .protocol, .build, .malformed => .other_version,
+        _ => .other_version,
+    };
+}
+
+test "a refused client is told why" {
+    try std.testing.expectEqual(@as(?overlay.Message, .other_version), refusalNotice(.protocol));
+    try std.testing.expectEqual(@as(?overlay.Message, .other_version), refusalNotice(.build));
+    try std.testing.expectEqual(@as(?overlay.Message, .other_data), refusalNotice(.data));
+    try std.testing.expectEqual(@as(?overlay.Message, .busy), refusalNotice(.busy));
+    try std.testing.expectEqual(@as(?overlay.Message, null), refusalNotice(.stopped));
 }
 
 /// The options' CONTROL this machine's player plays with: its own, in the host's game too (its
