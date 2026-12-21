@@ -1109,8 +1109,11 @@ machine in network play; CPUs in the free places and several local players a mac
   - [x] Checked 2026-12-21: zig build test; check_netplay_join.sh. The two handhelds played
     together with the agent built for them (the game without its picture and pads; the same
     network code): the RG ARC typed the H700's address digit by digit, joined and played to the
-    session's tick 600, both machines at the same state and sound. A person playing the two
-    handhelds' games is still to do.
+    session's tick 600, both machines at the same state and sound. The real game (the SDL
+    build, two processes on this PC in a virtual X display, keys sent with xdotool): the second
+    joined the first, played in its round, the two windows the same to the pixel, left with
+    Escape, and was its own game again at its menu. A person playing the two handhelds' games is
+    still to do.
 - [x] **72 — The games on the network, listed in NETWORK PLAY** — Depends: 71.
   - Typing an address is slow on a handheld, and its player may not know it. While its session
     is open, a host sends a small UDP broadcast once a second (a beacon: its port, its player's
@@ -1127,8 +1130,11 @@ machine in network play; CPUs in the free places and several local players a mac
     handhelds found each other over their Wi-Fi, the agent built for them on both: the H700
     heard the RG ARC's beacon, listed it, joined it from the list and played to the session's
     tick 600, and the other way round; the same state and sound each time. Seen in the agent's
-    pictures: the lobby's line `--- 1 OF 2 MENU   JOIN`. A person playing the two handhelds'
-    games is still to do.
+    pictures: the lobby's line `--- 1 OF 2 MENU   JOIN`. The real game (the SDL build, two
+    processes on this PC): the second listed the first once it served, `--- 1 OF 2 MENU   JOIN`,
+    and joined it from the list. Windows is not checked: Wine 10 refuses the socket calls of
+    Zig's Windows I/O (BAD_DEVICE_TYPE, the old network play's too), and no Windows machine is
+    here. A person playing the two handhelds' games is still to do.
 
 ## Standing rule
 
