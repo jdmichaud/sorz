@@ -1059,6 +1059,19 @@ machine in network play; CPUs in the free places and several local players a mac
     whatever its shape.
   - Gate: zig build test (the rule; the rectangle on 480 by 640); played on the RG ARC: the
     picture the right way up and as large as fits; the H700 and the desktop unchanged.
+- [ ] **69 — Builds of one protocol play together; a refused client told why** — Depends: none.
+  - A client of another build was refused, and read THE OTHER GAME IS NOT THIS ONE, which said
+    neither what differed nor which side (the user, 2026-12-21: a PC joining a handheld; the
+    handheld's build made outside a git checkout, "unknown"). The user: be looser. The host
+    refuses another protocol (the messages would not read) or other game data, not another
+    build: a build whose game plays otherwise is caught by the states' checks (THE TWO GAMES
+    DIFFER, the first differing field named), and one whose state's form differs by the join,
+    which does not load. The host logs the client's build when it differs. The client's notice
+    says why: THE HOST RUNS ANOTHER VERSION OF SORZ (another protocol, or a game it cannot
+    load), THE HOST HAS OTHER GAME DATA.
+  - Gate: zig build test (another build welcomed, another protocol or data refused; each
+    refusal's notice); two agent hosts of one source and two build identities play a session
+    (check_netplay's run); the PC joining a handheld of another build.
 
 ## Standing rule
 
