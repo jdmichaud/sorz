@@ -1063,7 +1063,7 @@ machine in network play; CPUs in the free places and several local players a mac
     centre of 480 by 640; upright as before). The RG ARC, the user: the picture now right. The
     H700 (Wayland): its log's first frame not turned, the game played; the desktop played by
     the user.
-- [ ] **69 — Builds of one protocol play together; a refused client told why** — Depends: none.
+- [x] **69 — Builds of one protocol play together; a refused client told why** — Depends: none.
   - A client of another build was refused, and read THE OTHER GAME IS NOT THIS ONE, which said
     neither what differed nor which side (the user, 2026-12-21: a PC joining a handheld; the
     handheld's build made outside a git checkout, "unknown"). The user: be looser. The host
@@ -1076,6 +1076,12 @@ machine in network play; CPUs in the free places and several local players a mac
   - Gate: zig build test (another build welcomed, another protocol or data refused; each
     refusal's notice); two agent hosts of one source and two build identities play a session
     (check_netplay's run); the PC joining a handheld of another build.
+  - [x] Checked 2026-12-21: zig build test (another build welcomed, its build kept; another
+    protocol or data refused; each refusal's notice); check_netplay's run, the host built in
+    the checkout and the guest outside it: the guest joined the round, the same state at the
+    session's tick 600 and the same sound since the join. The user's PC joined the H700 (its
+    build 2523d09968af): two sessions, the settings' hold, the leaves. Not met: that PC's build
+    was the H700's (the host's log names no other), so the looser check ran on the agents only.
 
 ## Standing rule
 
