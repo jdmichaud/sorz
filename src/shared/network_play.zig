@@ -390,6 +390,7 @@ pub fn openLobby(g: *Game, p: *platform.Platform, over_game: bool) void {
         .port = np.port(),
         .port_fixed = np.portFixed(),
         .serving = np.open,
+        .address = if (np.open) p.netAddress() orelse .{} else .{},
         .in_game = over_game,
         .players = g.controls.players(),
     };
@@ -433,7 +434,7 @@ pub fn lobbyAction(g: *Game, p: *platform.Platform, x: *NetOptions, result: sett
                     }
                 },
             }
-            x.served(np.open, np.portFixed());
+            x.served(np.open, np.portFixed(), p.netAddress());
             lists(g, p);
             return false;
         },

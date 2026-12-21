@@ -87,6 +87,7 @@ pub const WebBackend = struct {
         .controller_info = controllerInfo,
         .net_listen = netListen,
         .net_unlisten = netUnlisten,
+        .net_address = netAddress,
         .net_connect = netConnect,
         .net_send = netSend,
         .net_close = netClose,
@@ -367,6 +368,11 @@ pub const WebBackend = struct {
 
     /// The page listens at no port.
     fn netUnlisten(_: *anyopaque) void {}
+
+    /// The page's address is its URL, which the page knows and the game does not.
+    fn netAddress(_: *anyopaque) ?platform.NetAddress {
+        return null;
+    }
 
     fn netConnect(ctx: *anyopaque, url: []const u8) platform.NetError!platform.ConnectionId {
         const self = cast(ctx);

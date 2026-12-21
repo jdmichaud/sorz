@@ -118,6 +118,8 @@ pub const NetOptions = struct {
     port_before: u16 = 0,
     /// The host's server runs (its line is STOP SERVER), and the action last taken.
     serving: bool = false,
+    /// Where clients connect while the server runs, shown after CONNECTED (empty: not known).
+    address: platform.NetAddress = .{},
     action: Action = .start_game,
     /// Who is connected, while the server runs (the game keeps it up to date).
     clients: [max_clients]netplay.Entry = undefined,
@@ -214,10 +216,11 @@ pub const NetOptions = struct {
 
     /// The server as the game left it after an action: running or not, its port fixed or not;
     /// started, the cursor goes to START GAME.
-    pub fn served(self: *NetOptions, serving: bool, port_fixed: bool) void {
+    pub fn served(self: *NetOptions, serving: bool, port_fixed: bool, address: ?platform.NetAddress) void {
         if (serving and !self.serving) self.row = .game;
         self.serving = serving;
         self.port_fixed = port_fixed;
+        self.address = if (serving) address orelse .{} else .{};
         if (!serving) self.client_count = 0;
     }
 
@@ -320,6 +323,7 @@ pub const NetOptions = struct {
         if (self.serving) {
             const top = self.rowOf(.exit) + 2;
             try p.text(label_col, top, "CONNECTED", .bright);
+            try p.text(label_col + "CONNECTED ".len, top, self.address.text(), .plain);
             // The host's player out of the game its clients play on: in its lobby. Legible, not
             // lines to choose: plain.
             try p.text(label_col, top + 1, if (self.in_game) "LOCAL - LOBBY" else netplay.local_line, .plain);
@@ -395,9 +399,14 @@ test "the network options: values changed, START SERVER or GAME, STOP SERVER; EX
     _ = o.handle(&s, key(.down));
     try testing.expectEqual(Result.acted, o.handle(&s, key(.x)));
     try testing.expectEqual(NetOptions.Action.start_server, o.action);
-    // Started: STOP SERVER, the cursor on START GAME.
-    o.served(true, true);
+    // Started: STOP SERVER, the cursor on START GAME, the address shown; stopped, none.
+    o.served(true, true, .of("192.168.1.97", 8000));
     try testing.expectEqual(NetOptions.Row.game, o.row);
+    try testing.expectEqualStrings("192.168.1.97:8000", o.address.text());
+    o.served(false, true, .of("192.168.1.97", 8000));
+    try testing.expectEqualStrings("", o.address.text());
+    o.served(true, true, null);
+    try testing.expectEqualStrings("", o.address.text());
     o.row = .server;
     try testing.expectEqual(Result.acted, o.handle(&s, key(.x)));
     try testing.expectEqual(NetOptions.Action.stop_server, o.action);

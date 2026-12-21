@@ -188,6 +188,39 @@ pub const Size = struct { width: u32, height: u32 };
 /// does not reuse an id while it lives.
 pub const ConnectionId = enum(u32) { _ };
 
+/// The address and port clients connect to, as text: `192.168.1.97:8000`, or `[::1]:8000`.
+pub const NetAddress = struct {
+    bytes: [max_len]u8 = undefined,
+    len: u8 = 0,
+
+    /// An IPv6 address in brackets and a port.
+    pub const max_len = 47;
+
+    /// `ADDRESS:PORT` from the address's text (cut if too long; an IPv6 one in brackets).
+    pub fn of(address: []const u8, port: u16) NetAddress {
+        var a: NetAddress = .{};
+        const six = std.mem.indexOfScalar(u8, address, ':') != null;
+        const written = std.fmt.bufPrint(&a.bytes, "{s}{s}{s}:{d}", .{
+            if (six) "[" else "", address[0..@min(address.len, max_len - 8)], if (six) "]" else "", port,
+        }) catch unreachable;
+        a.len = @intCast(written.len);
+        return a;
+    }
+
+    pub fn text(self: *const NetAddress) []const u8 {
+        return self.bytes[0..self.len];
+    }
+
+    pub fn eql(a: *const NetAddress, b: *const NetAddress) bool {
+        return std.mem.eql(u8, a.text(), b.text());
+    }
+};
+
+test NetAddress {
+    try std.testing.expectEqualStrings("192.168.1.97:8000", NetAddress.of("192.168.1.97", 8000).text());
+    try std.testing.expectEqualStrings("[::1]:65535", NetAddress.of("::1", 65535).text());
+}
+
 /// The longest message that `netSend` takes and that a transport delivers. A peer's longer message
 /// ends its connection (`DisconnectReason.too_large`).
 pub const max_message_len: usize = 64 * 1024;
@@ -314,6 +347,7 @@ pub const Platform = struct {
         controller_info: *const fn (*anyopaque, ControllerId) ?ControllerInfo,
         net_listen: *const fn (*anyopaque, []const u8) NetError!void,
         net_unlisten: *const fn (*anyopaque) void,
+        net_address: *const fn (*anyopaque) ?NetAddress,
         net_connect: *const fn (*anyopaque, []const u8) NetError!ConnectionId,
         net_send: *const fn (*anyopaque, ConnectionId, []const u8) NetError!void,
         net_close: *const fn (*anyopaque, ConnectionId) void,
@@ -371,6 +405,11 @@ pub const Platform = struct {
     pub fn netUnlisten(p: *Platform) void {
         p.vtable.net_unlisten(p.context);
     }
+    /// The address and port clients connect to while the game listens, if the platform knows it:
+    /// the machine's address on its local network, or the address given to listen at.
+    pub fn netAddress(p: *Platform) ?NetAddress {
+        return p.vtable.net_address(p.context);
+    }
     /// Opens a connection to `url` (`ws://ADDRESS:PORT[/PATH]`) without waiting: a
     /// `net_connected` event follows once it is open, or a `net_disconnected` one (`refused`).
     pub fn netConnect(p: *Platform, url: []const u8) NetError!ConnectionId {
@@ -399,6 +438,7 @@ pub const Transport = struct {
     pub const VTable = struct {
         listen: *const fn (*anyopaque, []const u8) NetError!void,
         unlisten: *const fn (*anyopaque) void,
+        address: *const fn (*anyopaque) ?NetAddress,
         connect: *const fn (*anyopaque, []const u8) NetError!ConnectionId,
         send: *const fn (*anyopaque, ConnectionId, []const u8) NetError!void,
         close: *const fn (*anyopaque, ConnectionId) void,
@@ -407,11 +447,14 @@ pub const Transport = struct {
         poll: *const fn (*anyopaque, []Event, u64) usize,
     };
 
-    pub fn listen(t: Transport, address: []const u8) NetError!void {
-        return t.vtable.listen(t.context, address);
+    pub fn listen(t: Transport, at: []const u8) NetError!void {
+        return t.vtable.listen(t.context, at);
     }
     pub fn unlisten(t: Transport) void {
         t.vtable.unlisten(t.context);
+    }
+    pub fn address(t: Transport) ?NetAddress {
+        return t.vtable.address(t.context);
     }
     pub fn connect(t: Transport, url: []const u8) NetError!ConnectionId {
         return t.vtable.connect(t.context, url);
@@ -434,13 +477,17 @@ pub const Transport = struct {
             fn cast(ctx: *anyopaque) *Backend {
                 return @ptrCast(@alignCast(ctx));
             }
-            pub fn listen(ctx: *anyopaque, address: []const u8) NetError!void {
+            pub fn listen(ctx: *anyopaque, at: []const u8) NetError!void {
                 const t = cast(ctx).transport orelse return error.Unsupported;
-                return t.listen(address);
+                return t.listen(at);
             }
             pub fn unlisten(ctx: *anyopaque) void {
                 const t = cast(ctx).transport orelse return;
                 t.unlisten();
+            }
+            pub fn address(ctx: *anyopaque) ?NetAddress {
+                const t = cast(ctx).transport orelse return null;
+                return t.address();
             }
             pub fn connect(ctx: *anyopaque, url: []const u8) NetError!ConnectionId {
                 const t = cast(ctx).transport orelse return error.Unsupported;

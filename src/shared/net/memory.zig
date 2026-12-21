@@ -15,6 +15,9 @@ const ConnectionId = platform.ConnectionId;
 const NetError = platform.NetError;
 
 pub const Network = struct {
+    /// The address every endpoint gives clients (`Endpoint.address`), the port its own.
+    pub const address = "10.0.0.1";
+
     allocator: std.mem.Allocator,
     endpoints: std.ArrayList(*Endpoint) = .empty,
     links: std.ArrayList(*Link) = .empty,
@@ -134,6 +137,7 @@ pub const Endpoint = struct {
     const vtable = platform.Transport.VTable{
         .listen = listen,
         .unlisten = unlisten,
+        .address = address,
         .connect = connect,
         .send = send,
         .close = close,
@@ -183,9 +187,9 @@ pub const Endpoint = struct {
         self.delivered.clearRetainingCapacity();
     }
 
-    fn listen(ctx: *anyopaque, address: []const u8) NetError!void {
+    fn listen(ctx: *anyopaque, at: []const u8) NetError!void {
         const self = cast(ctx);
-        const a = try platform.parseListenAddress(address);
+        const a = try platform.parseListenAddress(at);
         if (self.port != null) return error.Busy;
         for (self.network.endpoints.items) |e| if (e.port == a.port) return error.AddressInUse;
         self.port = a.port;
@@ -194,6 +198,12 @@ pub const Endpoint = struct {
     /// The endpoint listens no more: a connection asked for at its port is refused.
     fn unlisten(ctx: *anyopaque) void {
         cast(ctx).port = null;
+    }
+
+    /// Every endpoint's address is `address`, with its port, while it listens.
+    fn address(ctx: *anyopaque) ?platform.NetAddress {
+        const port = cast(ctx).port orelse return null;
+        return .of(Network.address, port);
     }
 
     fn connect(ctx: *anyopaque, url: []const u8) NetError!ConnectionId {

@@ -363,7 +363,9 @@ pub const Netplay = struct {
         if (self.address.len != 0 and !self.listening) {
             try p.netListen(self.address);
             self.listening = true;
-            if (self.log_enabled) log.info("hosting at {s}", .{self.address});
+            if (self.log_enabled) if (p.netAddress()) |a| {
+                log.info("hosting at {s}: clients connect to {s}", .{ self.address, a.text() });
+            } else log.info("hosting at {s}", .{self.address});
         } else if (self.stopped and self.log_enabled) log.info("the server started again", .{});
         self.open = true;
         self.stopped = false;

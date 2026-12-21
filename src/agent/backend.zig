@@ -127,6 +127,7 @@ pub const AgentBackend = struct {
         .controller_info = controllerInfo,
         .net_listen = Net.listen,
         .net_unlisten = Net.unlisten,
+        .net_address = Net.address,
         .net_connect = Net.connect,
         .net_send = Net.send,
         .net_close = Net.close,

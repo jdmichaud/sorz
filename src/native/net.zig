@@ -110,6 +110,8 @@ pub const WebSocketTransport = struct {
     listening: bool = false,
     /// The port the listener got (the one asked for, or the system's choice for port 0).
     port: u16 = 0,
+    /// The address and port clients connect to, while it listens (null if not known).
+    reached_at: ?platform.NetAddress = null,
     /// `deinit` has begun: the connections close as going away.
     shutting_down: bool = false,
 
@@ -204,6 +206,7 @@ pub const WebSocketTransport = struct {
     const vtable = platform.Transport.VTable{
         .listen = listen,
         .unlisten = unlisten,
+        .address = address,
         .connect = connect,
         .send = send,
         .close = close,
@@ -318,9 +321,9 @@ pub const WebSocketTransport = struct {
 
     // --- the game's calls ----------------------------------------------------------------------
 
-    fn listen(ctx: *anyopaque, address: []const u8) platform.NetError!void {
+    fn listen(ctx: *anyopaque, at: []const u8) platform.NetError!void {
         const self = cast(ctx);
-        const a = try platform.parseListenAddress(address);
+        const a = try platform.parseListenAddress(at);
         const ip: Io.net.IpAddress = if (a.host.len == 0)
             .{ .ip4 = .unspecified(a.port) }
         else if (std.ascii.eqlIgnoreCase(a.host, "localhost"))
@@ -336,6 +339,7 @@ pub const WebSocketTransport = struct {
             else => error.DeviceFailure,
         };
         self.port = server.socket.address.getPort();
+        self.reached_at = if (a.host.len == 0) localAddress(self.io, self.port) else addressText(server.socket.address);
         self.listener.concurrent(self.io, acceptLoop, .{ self, server }) catch {
             server.deinit(self.io);
             return error.DeviceFailure;
@@ -351,10 +355,18 @@ pub const WebSocketTransport = struct {
         self.lock();
         const was = self.listening;
         self.listening = false;
+        self.reached_at = null;
         self.unlock();
         if (!was) return;
         self.listener.cancel(self.io);
         self.listener = .init;
+    }
+
+    fn address(ctx: *anyopaque) ?platform.NetAddress {
+        const self = cast(ctx);
+        self.lock();
+        defer self.unlock();
+        return self.reached_at;
     }
 
     fn connect(ctx: *anyopaque, url: []const u8) platform.NetError!platform.ConnectionId {
@@ -831,6 +843,29 @@ fn runClient(c: *Conn) Io.Cancelable!void {
     readLoop(c, &reader);
 }
 
+/// The machine's address on its local network, with `port`: the address a packet to the
+/// internet would leave from. Connecting a UDP socket only picks the route, it sends nothing
+/// (192.0.2.1 is an address for examples, RFC 5737). Null when there is no route out, and on
+/// Windows, where Zig's socket gives no address for now.
+fn localAddress(io: Io, port: u16) ?platform.NetAddress {
+    const outside: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 1 }, .port = 9 } };
+    const s = outside.connect(io, .{ .mode = .dgram }) catch return null;
+    defer s.close(io);
+    var local = s.socket.address;
+    switch (local) {
+        .ip4 => |x| if (std.mem.allEqual(u8, &x.bytes, 0)) return null,
+        .ip6 => return null,
+    }
+    local.setPort(port);
+    return addressText(local);
+}
+
+fn addressText(ip: Io.net.IpAddress) platform.NetAddress {
+    var a: platform.NetAddress = .{};
+    a.len = @intCast((std.fmt.bufPrint(&a.bytes, "{f}", .{ip}) catch unreachable).len);
+    return a;
+}
+
 fn connectTo(io: Io, host: []const u8, port: u16) !Io.net.Stream {
     if (Io.net.IpAddress.parse(host, port)) |ip| {
         return ip.connect(io, .{ .mode = .stream });
@@ -1087,6 +1122,25 @@ fn nextEvent(t: platform.Transport) !platform.Event {
 
 fn loopbackUrl(buf: []u8, port: u16) []const u8 {
     return std.fmt.bufPrint(buf, "ws://127.0.0.1:{d}", .{port}) catch unreachable;
+}
+
+test "the address clients connect to: the one listened at, or the machine's on its network" {
+    var server = WebSocketTransport.init(testing.allocator, testing.io, .{});
+    defer server.deinit();
+    const st = server.transport();
+    try testing.expectEqual(@as(?platform.NetAddress, null), st.address());
+    try st.listen("127.0.0.1:0");
+    var buf: [32]u8 = undefined;
+    try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "127.0.0.1:{d}", .{server.port}), st.address().?.text());
+    st.unlisten();
+    try testing.expectEqual(@as(?platform.NetAddress, null), st.address());
+    // On every interface: the machine's address with the port, if it has a route out (a test
+    // machine may have none).
+    try st.listen("0");
+    if (st.address()) |a| {
+        try testing.expect(!std.mem.startsWith(u8, a.text(), "0.0.0.0:"));
+        try testing.expect(std.mem.endsWith(u8, a.text(), try std.fmt.bufPrint(&buf, ":{d}", .{server.port})));
+    }
 }
 
 test "two transports on localhost: connect, messages both ways, close" {
