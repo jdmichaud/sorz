@@ -1044,6 +1044,15 @@ machine in network play; CPUs in the free places and several local players a mac
     nothing; a gamepad a player has left alone; the old gamepad back, unassigned; one player;
     the record written once); played on both handhelds and on the desktop with a gamepad of
     another model.
+- [ ] **68 — The picture turned on a handheld's panel mounted on its side** — Depends: 66.
+  - The Anbernic RG ARC's panel is 480 by 640, mounted on its side; its firmware turns the
+    picture in its own SDL, which sorz does not use, so the game showed turned a quarter (the
+    user, 2026-12-21). On a bare display (SDL's KMS/DRM driver, no desktop) taller than wide,
+    the SDL host draws the picture turned a quarter clockwise, as large as fits; as ffnyz does,
+    whose turn the user confirmed on the RG ARC. A desktop's window keeps the picture upright
+    whatever its shape.
+  - Gate: zig build test (the rule; the rectangle on 480 by 640); played on the RG ARC: the
+    picture the right way up and as large as fits; the H700 and the desktop unchanged.
 
 ## Standing rule
 
