@@ -475,9 +475,19 @@ are its own, driven by its player alone. The host and its clients:
   client sees player 1's cursor come, its own screen, cursor and choice as they were (a choice made
   keeps its portrait, player 1's cursor moving on).
 - **Joining from NETWORK PLAY.** On a native game whose server isn't running, NETWORK PLAY's
-  screen starts with JOIN A GAME: ADDRESS, the host's address and port, edited a digit at a time
-  like PORT (the last one joined is kept in the settings), and JOIN. HOST A GAME's options follow.
-  The part is hidden while the server runs. JOIN makes the running game a client of that host: its
+  screen starts with JOIN A GAME: the games found on the local network, ADDRESS, the host's
+  address and port, edited a digit at a time like PORT (the last one joined is kept in the
+  settings), and JOIN. HOST A GAME's options follow. The part is hidden while the server runs.
+- **The games found.** While its session is open, a native host sends a beacon once a second, a
+  UDP broadcast to port 8000: its port, its player's name, its players and places, what its game
+  is doing, whether it has a place free or takes observers, its protocol and its game data. While
+  JOIN A GAME shows, the game hears them and lists up to three games, for example
+  `JDM 1 OF 2 MENU   JOIN`. The last word says what this machine can do there: JOIN, OBSERVE, or
+  why not (FULL, OTHER VERSION, OTHER DATA). A game that can't be entered is grey and the cursor
+  skips it. Choosing a game joins it at the beacon's sender's address, like JOIN. A game not
+  heard for 3 seconds leaves the list, and the cursor stays on its game as others come and go. A
+  browser can't send or hear beacons; a network that blocks broadcasts shows no game, and ADDRESS
+  is the way in. JOIN makes the running game a client of that host: its
   menu is a client's, with DISCONNECT at the end. It becomes its own game again, at its own menu,
   on DISCONNECT or Escape at that menu, when the host refuses it, stops its server or quits, and
   when the host can't be reached for 5 seconds outside a game. A notice says why. A `--join`
@@ -579,7 +589,8 @@ The layers:
   session of the protocol for each client, and merges their pads with its own.
 - The platform transport moves whole messages, reliably and in order, while a connection lives:
   `connect`, `listen`, `send` (accepted into a bounded queue), `close` and `address` (the address
-  and port clients connect to, if the platform knows it), and the events
+  and port clients connect to, if the platform knows it), `announce` and `hear` (the beacons,
+  heard as an event with the sender's address), and the events
   `connected`, `disconnected` and `received` through `pollEvents`. The transport is WebSocket
   (RFC 6455): the native build implements a server and a client on `std.Io.net`, the browser uses
   the page's WebSocket. The agent host has an in-memory transport, so that agent instances can
