@@ -3,6 +3,7 @@
 pub const memory = @import("memory.zig");
 pub const protocol = @import("protocol.zig");
 pub const identity = @import("identity.zig");
+pub const beacon = @import("beacon.zig");
 pub const session = @import("session.zig");
 pub const Session = session.Session;
 pub const netplay = @import("netplay.zig");
