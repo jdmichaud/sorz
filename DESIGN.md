@@ -408,7 +408,10 @@ source and linked statically on every native target.
   its family, glibc 2.28 and Linux 4.11, with SDL built for libxkbcommon 1.7. The SDL host links
   only glibc's libraries; SDL loads the system's X11, Wayland, KMS/DRM, PulseAudio and ALSA at
   run time, since they have no practical static builds. The same binary runs on the desktop and
-  on Linux handhelds, packaged for PortMaster (`zig build portmaster`).
+  on Linux handhelds, packaged for PortMaster (`zig build portmaster`). On a bare display (SDL's
+  KMS/DRM driver, no desktop) taller than wide, a handheld's panel mounted on its side, the SDL
+  host turns the picture a quarter clockwise; a desktop's window stays upright whatever its
+  shape.
 - **The agent host** links nothing but the Zig standard library; built for a musl target it is a
   fully static binary. The `verify` step checks that it has no SDL dependency.
 - **Windows.** `-Dtarget=x86_64-windows-gnu`, which needs nothing from Windows to build. The
