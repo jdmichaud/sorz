@@ -462,7 +462,10 @@ are its own, driven by its player alone. The host and its clients:
   menu's bright and dim tones: legible, not a line to choose), and the host's front end screens at
   the bottom left in white over the picture, list who is connected: LOCAL - PLAYER 1, and each
   client by its name and what it does (MENU, SELECT: at its own character select to join, PLAYER
-  2 to PLAYER 4, OBSERVING).
+  2 to PLAYER 4, OBSERVING). While the server runs, the lobby shows the host's address after
+  CONNECTED, for example CONNECTED 192.168.1.97:8000. It is the machine's address on the local
+  network, or the address given to listen at. If the platform can't find it (Windows for now, or a
+  page), the line shows CONNECTED only.
 - **A client** is a page of that host or server (not the first), or `--join`: it connects as it
   starts, and its player gives a name of three letters, kept in the settings. Its menu: JOIN, when
   the host's session is open and a player's place is free; OBSERVE, when it is open, the host takes
@@ -567,7 +570,8 @@ The layers:
   state hashes, the hold, and reconnection. It is outside the simulation. The host keeps one
   session of the protocol for each client, and merges their pads with its own.
 - The platform transport moves whole messages, reliably and in order, while a connection lives:
-  `connect`, `listen`, `send` (accepted into a bounded queue) and `close`, and the events
+  `connect`, `listen`, `send` (accepted into a bounded queue), `close` and `address` (the address
+  and port clients connect to, if the platform knows it), and the events
   `connected`, `disconnected` and `received` through `pollEvents`. The transport is WebSocket
   (RFC 6455): the native build implements a server and a client on `std.Io.net`, the browser uses
   the page's WebSocket. The agent host has an in-memory transport, so that agent instances can
