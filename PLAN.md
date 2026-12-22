@@ -1193,6 +1193,15 @@ machine in network play; CPUs in the free places and several local players a mac
     each). The handshake now chooses 4 at least; a delay given (`--delay`) still goes from 2.
   - Gate: zig build test; zig build netplay-check; on the handhelds, the handshake's delay 4 or
     more and the ARC's game holding at most 4 times in a session of 6600 ticks.
+- [ ] **77 — The processor at full speed while the game runs** — Depends: 75.
+  - On the RG ARC the CPU's governor (`interactive`, 408 to 1800 MHz) keeps the clock low under
+    the game's light load, and the frames that cost more miss the display: in network play, 16
+    and 36 frames missed in 168 s, a tick's sound up to 7 ms. At `performance`, 2 and 4, the
+    sound under 2 ms. The user allows the settings at their most while a game runs, put back
+    after (2026-12-22). The PortMaster launch script sets each CPU policy's governor to
+    `performance` where it may, and puts the governors back when it ends, however it ends.
+  - Gate: on the ARC, the governor `performance` while the game runs and `interactive` after it
+    ends (by its exit, and killed); network play with the H700, at most 4 frames missed in 168 s.
 
 ## Standing rule
 
