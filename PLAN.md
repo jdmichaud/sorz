@@ -1174,7 +1174,7 @@ machine in network play; CPUs in the free places and several local players a mac
     a little (up to 8% of a second). The user's solo stutter on the ARC was not seen: launched
     by EmulationStation with the user's settings, round 1 played by injected presses of its
     gamepad, 60 page flips every second for 68 s. The user has not tried the build yet.
-- [ ] **75 — A tick a display frame** — Depends: 74.
+- [x] **75 — A tick a display frame** — Depends: 74.
   - The user saw the game stutter on the RG ARC, solo and in network play. Its sound device takes
     the queue in lumps, and the ticks follow the queue: in round 1 only 44% of the frames ran one
     tick, 28% none and 28% two (an instrumented build, 200 s of play by injected presses), at 60
@@ -1185,6 +1185,10 @@ machine in network play; CPUs in the free places and several local players a mac
   - Gate: zig build test (the pace: lock, a tick a frame, a missed frame, a drop, the stretch);
     zig build netplay-check; on the ARC, the instrumented build launched by EmulationStation and
     played: one tick in nearly every frame of a round; the sound heard (no crackle) by the user.
+  - Met 2026-12-22: on the ARC, 58 of 59 windows of 300 updates ran one tick each (the other, a
+    missed frame at round 1's black first frame); the user approved the game on the handhelds,
+    the sound with it. Network play's remaining pause every 30 s was the Wi-Fi box's (none on a
+    phone's hotspot).
 - [x] **76 — An input delay that holds on Wi-Fi** — Depends: 75.
   - The handshake chose the delay from 4 pings on an idle link: over the handhelds' Wi-Fi they
     read 16 to 300 ms (its power saving), so the delay came out anywhere from 2 to 6. At 2 the
@@ -1207,15 +1211,18 @@ machine in network play; CPUs in the free places and several local players a mac
     ends (by its exit, and killed); network play with the H700, at most 4 frames missed in 168 s.
   - Met 2026-12-22: performance while the game ran, interactive after its exit and after the
     script was killed; network play with the H700, 1 frame missed in 168 s.
-- [ ] **78 — NAME first on NETWORK PLAY, and only there** — Depends: 73.
+- [x] **78 — NAME first on NETWORK PLAY, and only there** — Depends: 73.
   - The user (2026-12-22): NAME is a network setting for all of it, not HOST A GAME's: it goes
     above JOIN A GAME and HOST A GAME, and nowhere else. NETWORK PLAY reads NAME, a blank, JOIN A
     GAME and its games, a blank, HOST A GAME and PLAYERS to JOIN IN PROGRESS, then the actions.
     The screen opens with the cursor on NAME (the user, the same day). A client's menu loses its
-    NAME line (JOIN, OBSERVE, OPTIONS, DISCONNECT). A client that has no
-    name yet (a page, `--join`) is still asked for one as it connects: it has no NETWORK PLAY.
+    NAME line (JOIN, OBSERVE, OPTIONS, DISCONNECT). A client that has no name yet (a page,
+    `--join`) is still asked for one as it connects: it has no NETWORK PLAY.
   - Gate: zig build test; on the handhelds, NETWORK PLAY shows NAME on top with the cursor on
     it, and the H700 joins the ARC's game from its list, its menu without NAME.
+  - Met 2026-12-22: the H700 joined the ARC's game from its list; both handhelds run it, and the
+    user approved it. The user approved too the DESIGN.md commits flagged "needs approval" of
+    items 72 to 78: 769b7f5, c012cb4, c43e72c, 66e01b7, 6d4e431, c86721e and 6987e8a.
 
 ## Standing rule
 
