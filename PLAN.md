@@ -1185,6 +1185,14 @@ machine in network play; CPUs in the free places and several local players a mac
   - Gate: zig build test (the pace: lock, a tick a frame, a missed frame, a drop, the stretch);
     zig build netplay-check; on the ARC, the instrumented build launched by EmulationStation and
     played: one tick in nearly every frame of a round; the sound heard (no crackle) by the user.
+- [ ] **76 — An input delay that holds on Wi-Fi** — Depends: 75.
+  - The handshake chose the delay from 4 pings on an idle link: over the handhelds' Wi-Fi they
+    read 16 to 300 ms (its power saving), so the delay came out anywhere from 2 to 6. At 2 the
+    ARC's game paused for the other's pads 5 times in 110 s (WAIT up to 15%); at 3, 13 times; at
+    4, 5 and 6, 1 to 4 times (the ARC's real game hosting, the H700's agent joining, 6600 ticks
+    each). The handshake now chooses 4 at least; a delay given (`--delay`) still goes from 2.
+  - Gate: zig build test; zig build netplay-check; on the handhelds, the handshake's delay 4 or
+    more and the ARC's game holding at most 4 times in a session of 6600 ticks.
 
 ## Standing rule
 
