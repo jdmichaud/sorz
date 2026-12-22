@@ -1185,7 +1185,7 @@ machine in network play; CPUs in the free places and several local players a mac
   - Gate: zig build test (the pace: lock, a tick a frame, a missed frame, a drop, the stretch);
     zig build netplay-check; on the ARC, the instrumented build launched by EmulationStation and
     played: one tick in nearly every frame of a round; the sound heard (no crackle) by the user.
-- [ ] **76 — An input delay that holds on Wi-Fi** — Depends: 75.
+- [x] **76 — An input delay that holds on Wi-Fi** — Depends: 75.
   - The handshake chose the delay from 4 pings on an idle link: over the handhelds' Wi-Fi they
     read 16 to 300 ms (its power saving), so the delay came out anywhere from 2 to 6. At 2 the
     ARC's game paused for the other's pads 5 times in 110 s (WAIT up to 15%); at 3, 13 times; at
@@ -1193,7 +1193,10 @@ machine in network play; CPUs in the free places and several local players a mac
     each). The handshake now chooses 4 at least; a delay given (`--delay`) still goes from 2.
   - Gate: zig build test; zig build netplay-check; on the handhelds, the handshake's delay 4 or
     more and the ARC's game holding at most 4 times in a session of 6600 ticks.
-- [ ] **77 — The processor at full speed while the game runs** — Depends: 75.
+  - Met 2026-12-22: both real games, the H700 joining from its list: the handshake chose 4 and
+    6; at 4 with the processor at full speed (77) the ARC held 3 times (one of 5 frames, a Wi-Fi
+    hiccup), at 6 once (the join).
+- [x] **77 — The processor at full speed while the game runs** — Depends: 75.
   - On the RG ARC the CPU's governor (`interactive`, 408 to 1800 MHz) keeps the clock low under
     the game's light load, and the frames that cost more miss the display: in network play, 16
     and 36 frames missed in 168 s, a tick's sound up to 7 ms. At `performance`, 2 and 4, the
@@ -1202,6 +1205,8 @@ machine in network play; CPUs in the free places and several local players a mac
     `performance` where it may, and puts the governors back when it ends, however it ends.
   - Gate: on the ARC, the governor `performance` while the game runs and `interactive` after it
     ends (by its exit, and killed); network play with the H700, at most 4 frames missed in 168 s.
+  - Met 2026-12-22: performance while the game ran, interactive after its exit and after the
+    script was killed; network play with the H700, 1 frame missed in 168 s.
 
 ## Standing rule
 
