@@ -480,13 +480,13 @@ are its own, driven by its player alone. The host and its clients:
   names its cursor by the player it joins as (2PLAYER to 4PLAYER). The host's select takes it once
   it shows: the client sees player 1's cursor come, its own screen, cursor and choice as they were
   (a choice made keeps its portrait, player 1's cursor moving on).
-- **Joining from NETWORK PLAY.** NETWORK PLAY's screen starts with NAME, for all of network
-  play: the name other machines' lists show, three random letters until the player changes them,
-  a letter at a time. It is the player's name in the settings, the one a client gives too, and
-  the only place to change it. On a native game whose server isn't running, JOIN A GAME follows:
-  the games found on the local network, one line each, for example `JDM   JOIN`. Choosing a line
-  joins that game. With none, it reads NO GAME FOUND. Then HOST A GAME and its options. The JOIN
-  A GAME part is hidden while the server runs.
+- **Joining from NETWORK PLAY.** NETWORK PLAY's screen starts with NAME, for all of network play,
+  and opens with the cursor on it: the name other machines' lists show, three random letters until
+  the player changes them, a letter at a time. It is the player's name in the settings, the one a
+  client gives too, and the only place to change it. On a native game whose server isn't running,
+  JOIN A GAME follows: the games found on the local network, one line each, for example `JDM
+  JOIN`. Choosing a line joins that game. With none, it reads NO GAME FOUND. Then HOST A GAME and
+  its options. The JOIN A GAME part is hidden while the server runs.
 - **After joining.** Joining makes the running game a client of that host: its menu is a
   client's, with DISCONNECT at the end. It becomes its own game again, at its own menu, on
   DISCONNECT or Escape at that menu, when the host refuses it, stops its server or quits, and
