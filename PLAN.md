@@ -1146,9 +1146,14 @@ machine in network play; CPUs in the free places and several local players a mac
     `192.168.1.97 JDM   JOIN`. The address joined last is no longer kept in the settings (a
     record that has it still reads whole). A network that blocks broadcasts lists no game: there
     `--join` is the way in.
+  - Then the user (same day): to recognize a game, HOST A GAME gets a NAME line, three random
+    letters that can be changed; it is the name other machines' JOIN A GAME lists. So a game's
+    line there is its host's name (`JDM   JOIN`). The name is the settings' player name, the one
+    a client already gives: a game without one gets three random letters when NETWORK PLAY opens,
+    kept in the settings. NAME is edited a letter at a time, as PORT is a digit at a time.
   - Gate: zig build test (the rows, the list, a game chosen joined at its address; a record with
-    the old field read whole); check_netplay_found.sh; the screen seen in the agent's pictures,
-    with no game and with one; the build on both handhelds.
+    the old field read whole; NAME given, edited, kept); check_netplay_found.sh; the screen seen
+    in the agent's pictures, with no game and with one; the build on both handhelds.
 
 ## Standing rule
 
