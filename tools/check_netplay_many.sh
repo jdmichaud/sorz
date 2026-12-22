@@ -30,10 +30,10 @@ field() { printf '%s\n' "$1" | sed -n "s/.*\"$2\":\"\{0,1\}\([^\",}]*\).*/\1/p";
 ticks=1500
 sound_from=900
 front="--key 500:enter:3 --key 560:enter:3"
-# PLAYERS: up from PORT to it, then right once (3) or twice (4), then START GAME.
+# PLAYERS: down from NAME to it, then right once (3) or twice (4), then START GAME.
 more="--key 770:right:3"
 [ "$n" = 4 ] && more="$more --key 790:right:3"
-host_keys="$front --key 620:down:3 --key 640:z:3 --key 740:up:3 $more --key 820:enter:3 --key 1160:right:3 --key 1180:z:3 --key 1800:right:60 --key 2000:x:3"
+host_keys="$front --key 620:down:3 --key 640:z:3 --key 740:down:3 $more --key 820:enter:3 --key 1160:right:3 --key 1180:z:3 --key 1800:right:60 --key 2000:x:3"
 guest_keys="$front --key 760:enter:3 --key place+300:z:3"
 
 for try in 1 2 3; do

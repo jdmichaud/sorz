@@ -2,31 +2,30 @@
 //! screen's style (screen.zig): the host's network options, opened by its menu's NETWORK PLAY, and
 //! a client's name entry.
 //!
-//! - **The network options**: NAME first, for all of network play (this machine's player's, which
-//!   other machines' lists show: A, B or C edits it a letter at a time, up and down turning the
-//!   letter, left and right moving, A, B, C or START keeping it, Escape or BACK leaving it as it
-//!   was). Then, on a native game whose server is not running, JOIN A GAME: the games heard on the
-//!   local network, up to three, each a line with its host's name (or address), and JOIN, OBSERVE
-//!   or why it can't be entered (the cursor passes a game that can't). A, B, C or START on a game
-//!   joins it: this machine becomes that host's client (network_play.zig). With none, NO GAME
-//!   FOUND. Then HOST A GAME: PLAYERS (2 to 4: the places of the game, one player a machine, the
-//!   host's player 1; DESIGN.md 10.7, E4), PORT (the native host's, which it listens at once its
-//!   server starts: fixed from then on; none on a page), OBSERVERS (whether the session takes
-//!   them), SAME CHARACTER (whether two players may choose one character: always with 4 players,
-//!   who cannot all differ),
-//!   JOIN IN PROGRESS (whether a player may join a game under way, past its select: the host's own
-//!   player coming back too); then START SERVER (the session opens: the screen stays, the host's
-//!   lobby, listing who is connected while clients come), or STOP SERVER while it runs (its
-//!   clients go; the screen stays), START GAME (the session opens if it is not, and the host's
-//!   player goes to the character select) and EXIT (back to the menu, the server as it is). Over
-//!   a game the host's player left for its clients to play on (`in_game`), START GAME is RETURN
-//!   TO GAME (player 1 drops back in, when JOIN IN PROGRESS allows it), and EXIT shows the game
-//!   (the host's player watching it). Up and down move, left,
-//!   right, A, B or C change a value, A, B, C or START on an action act; START on a value is START
-//!   GAME; Escape, the settings key's place, and a gamepad's BACK leave as EXIT does. A, B or C
-//!   on PORT edits it, a digit at a time: left and right move between the digits, up and down
-//!   change the one there, A, B, C or START keep the port (1 to 65535), Escape or BACK leave it as
-//!   it was.
+//! - **The network options**: NAME first, the cursor on it as they open, for all of network play
+//!   (this machine's player's, which other machines' lists show: A, B or C edits it a letter at a
+//!   time, up and down turning the letter, left and right moving, A, B, C or START keeping it,
+//!   Escape or BACK leaving it as it was). Then, on a native game whose server is not running, JOIN
+//!   A GAME: the games heard on the local network, up to three, each a line with its host's name
+//!   (or address), and JOIN, OBSERVE or why it can't be entered (the cursor passes a game that
+//!   can't). A, B, C or START on a game joins it: this machine becomes that host's client
+//!   (network_play.zig). With none, NO GAME FOUND. Then HOST A GAME: PLAYERS (2 to 4: the places of
+//!   the game, one player a machine, the host's player 1; DESIGN.md 10.7, E4), PORT (the native
+//!   host's, which it listens at once its server starts: fixed from then on; none on a page),
+//!   OBSERVERS (whether the session takes them), SAME CHARACTER (whether two players may choose one
+//!   character: always with 4 players, who cannot all differ), JOIN IN PROGRESS (whether a player
+//!   may join a game under way, past its select: the host's own player coming back too); then START
+//!   SERVER (the session opens: the screen stays, the host's lobby, listing who is connected while
+//!   clients come), or STOP SERVER while it runs (its clients go; the screen stays), START GAME
+//!   (the session opens if it is not, and the host's player goes to the character select) and EXIT
+//!   (back to the menu, the server as it is). Over a game the host's player left for its clients to
+//!   play on (`in_game`), START GAME is RETURN TO GAME (player 1 drops back in, when JOIN IN
+//!   PROGRESS allows it), and EXIT shows the game (the host's player watching it). Up and down
+//!   move, left, right, A, B or C change a value, A, B, C or START on an action act; START on a
+//!   value is START GAME; Escape, the settings key's place, and a gamepad's BACK leave as EXIT
+//!   does. A, B or C on PORT edits it, a digit at a time: left and right move between the digits,
+//!   up and down change the one there, A, B, C or START keep the port (1 to 65535), Escape or BACK
+//!   leave it as it was.
 //! - **The name entry**: ENTER YOUR NAME, three letters (A to Z, then 0 to 9): up and down change
 //!   the letter under the cursor, left and right move it; A, B, C or START keeps the name, Escape
 //!   or BACK leaves it as it was.
@@ -255,10 +254,10 @@ pub const NetOptions = struct {
     pub const min_places = 2;
     pub const max_places = 4;
 
-    /// The options as they open: the cursor on the first line it takes.
+    /// The options as they open: the cursor on NAME.
     pub fn open(self: NetOptions) NetOptions {
         var o = self;
-        o.row = if (o.takes(.port)) .port else .observers;
+        o.row = .name;
         return o;
     }
 
@@ -652,7 +651,8 @@ test "over a game in progress: RETURN TO GAME when player 1 can come back, else 
 test "the network options' PORT: edited a digit at a time, kept or left; fixed, not taken" {
     const s: Settings = .{};
     var o = (NetOptions{ .port = 8000 }).open();
-    try testing.expectEqual(NetOptions.Row.port, o.row);
+    try testing.expectEqual(NetOptions.Row.name, o.row);
+    o.row = .port;
     _ = o.handle(&s, key(.z));
     try testing.expectEqual(@as(?u3, 0), o.editing);
     // 08000: the first digit up twice, the second down once, kept.
@@ -677,15 +677,19 @@ test "the network options' PORT: edited a digit at a time, kept or left; fixed, 
     _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.exit, o.row);
     var fixed = (NetOptions{ .port = 8000, .port_fixed = true }).open();
-    try testing.expectEqual(NetOptions.Row.observers, fixed.row);
+    fixed.row = .observers;
     _ = fixed.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.players, fixed.row);
 }
 
-test "JOIN A GAME: under NAME, above HOST A GAME, the cursor on PORT as without it; gone while serving" {
+test "JOIN A GAME: under NAME, above HOST A GAME, the cursor on NAME as without it; gone while serving" {
     const s: Settings = .{};
     var o = (NetOptions{ .port = 8000, .joins = true }).open();
-    try testing.expectEqual(NetOptions.Row.port, o.row);
+    try testing.expectEqual(NetOptions.Row.name, o.row);
+    // No game: down from NAME, PLAYERS.
+    _ = o.handle(&s, key(.down));
+    try testing.expectEqual(NetOptions.Row.players, o.row);
+    o.row = .port;
     try testing.expectEqual(@as(usize, 5), o.rowOf(.name));
     try testing.expectEqual(@as(usize, 8), o.rowOf(.found_0));
     try testing.expectEqual(@as(usize, 13), o.rowOf(.players));
@@ -708,16 +712,16 @@ test "JOIN A GAME: under NAME, above HOST A GAME, the cursor on PORT as without 
     o.served(false, true, null);
     try testing.expectEqual(NetOptions.Row.server, o.row);
     try testing.expectEqual(@as(usize, 13), o.rowOf(.players));
-    // A machine that cannot join (a page) has no such part: NAME first.
+    // A machine that cannot join (a page) has no such part: NAME first, the cursor on it.
     const page = (NetOptions{}).open();
-    try testing.expectEqual(NetOptions.Row.observers, page.row);
+    try testing.expectEqual(NetOptions.Row.name, page.row);
     try testing.expectEqual(@as(usize, 5), page.rowOf(.name));
 }
 
 test "NAME: edited a letter at a time; kept, the game renames; Escape leaves it as it was" {
     const s: Settings = .{};
     var o = (NetOptions{ .port = 8000, .joins = true, .name = "JDM".* }).open();
-    o.row = .name;
+    try testing.expectEqual(NetOptions.Row.name, o.row);
     _ = o.handle(&s, key(.z));
     try testing.expectEqual(@as(?u2, 0), o.editing_name);
     // Down: the next letter (J to K); left round to the last, up: M to L.
@@ -748,9 +752,12 @@ test "the games heard: listed in their order, the cursor kept on its game, one t
         }
     };
     var o = (NetOptions{ .port = 8000, .joins = true }).open();
-    // Up from PORT: PLAYERS, then the games from the last (one that cannot be entered passed),
-    // then NAME.
+    // Down from NAME: the first game. Up from PORT: PLAYERS, then the games from the last (one
+    // that cannot be entered passed), then NAME.
     o.setFound(&.{ game.of(10, .join), game.of(11, .other_version), game.of(12, .observe) });
+    _ = o.handle(&s, key(.down));
+    try testing.expectEqual(NetOptions.Row.found_0, o.row);
+    o.row = .port;
     for (0..2) |_| _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.found_2, o.row);
     _ = o.handle(&s, key(.up));
