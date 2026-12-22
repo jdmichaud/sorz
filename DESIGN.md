@@ -180,6 +180,12 @@ The queue is bounded and copies what it accepts. Timing is counted in sample fra
 render rate never decides the music's tempo, and effects are scheduled against the frame that
 shows their cause. Suspension is state: a browser starts audio only after a user gesture.
 
+One exception (the user, 2026-12-22): a display within 0.4 % of the tick's rate (60 Hz) paces
+the ticks, one a frame. A sound device that takes its queue in lumps made the ticks come in lumps
+too: on the RG ARC, a quarter of the frames ran none and a quarter two. Each tick's sound is then
+stretched to last a display frame, so the music follows the display by at most 0.5 %: on the
+ARC, 0.15 % fast.
+
 ### 3.5 Assets
 
 ```zig
@@ -549,10 +555,10 @@ sound. It is the upgrade if the delay is felt.
 - **Canonical state.** The game's state is one value, with a canonical serialisation (section 6).
   Its hash is exchanged every 30 ticks; a mismatch stops the game, and the machines then compare
   their serialisations field by field to name the first differing field.
-- **Time.** Each machine runs its ticks at its own sound device's rate (section 3.4), and the
-  devices' clocks differ slightly. A player's machine that gets ahead stretches its sound by up to
-  0.5 % (the synthesiser's output rate) until they are level again, so neither waits with an empty
-  sound queue. A machine whose partner's input is late holds: no tick runs, the picture stays, and
+- **Time.** Each machine runs its ticks at its own sound device's rate, or its display's
+  (section 3.4), and the clocks differ slightly. A player's machine that gets ahead stretches its
+  sound by up to 0.5 % (the synthesiser's output rate) until they are level again, so neither
+  waits with an empty sound queue; one paced by its display drops a tick now and then too. A machine whose partner's input is late holds: no tick runs, the picture stays, and
   the sound fades rather than breaks.
 - **Stats** (the user, 2026-10-09). Each machine of a session measures, every second, the ticks it
   ran, its busy share of the time (its updates' work, without the presenting, which may wait for
