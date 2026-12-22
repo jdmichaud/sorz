@@ -461,7 +461,6 @@ pub fn openLobby(g: *Game, p: *platform.Platform, over_game: bool) void {
         .port = np.port(),
         .port_fixed = np.portFixed(),
         .joins = np.port() != null,
-        .join_address = g.settings.join_address,
         .serving = np.open,
         .address = if (np.open) p.netAddress() orelse .{} else .{},
         .in_game = over_game,
@@ -512,11 +511,9 @@ pub fn lobbyAction(g: *Game, p: *platform.Platform, x: *NetOptions, result: sett
             return false;
         },
         .done => switch (x.action) {
-            // This machine joins the address's host, at the next network step; it is kept.
+            // This machine joins the host of the game chosen, at the next network step.
             .join => {
-                g.settings.join_address = x.join_address;
-                g.writeSettings(&g.settings);
-                g.net_switch = .{ .join = x.join_address };
+                g.net_switch = .{ .join = x.joining orelse return false };
                 g.net.host = .front;
                 return true;
             },

@@ -31,12 +31,11 @@ for try in 1 2 3; do
   [ "$try" = 3 ] && fail "the host could not listen: $(tail -3 "$dir/host.log")"
 done
 
-# The second's keys: NETWORK PLAY; once the first is listed, up from PORT past PLAYERS, JOIN and
-# ADDRESS to it, and A; the name entry kept (START); JOIN once the first offers a place in its
-# round, a character.
+# The second's keys: NETWORK PLAY; once the first is listed, up from PORT past PLAYERS to it, and
+# A; the name entry kept (START); JOIN once the first offers a place in its round, a character.
 # (`found+`: counted from the update at which the list has it, the host's beacons coming by its
 # own clock, which runs at its own speed.)
-keys="$front --key 620:down:3 --key 640:z:3 --key found+2:up:1 --key found+4:up:1 --key found+6:up:1 --key found+8:up:1 --key found+10:z:1"
+keys="$front --key 620:down:3 --key 640:z:3 --key found+2:up:1 --key found+4:up:1 --key found+10:z:1"
 keys="$keys --key found+200:enter:3 --key place+300:z:3 --key place+600:z:3"
 # shellcheck disable=SC2086
 "$bin" "$rom" --netplay "$((port + 1))" --frames 30000 --until-session $ticks $keys >"$dir/guest.json" 2>"$dir/guest.log" || fail "the second game failed: $(cat "$dir/guest.json") $(tail -3 "$dir/guest.log")"

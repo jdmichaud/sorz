@@ -511,7 +511,7 @@ test "a game joins a host from NETWORK PLAY and is its own again: DISCONNECT, st
         var q = other.backend.asPlatform();
         try other.game.netplay.?.openSession(&q, true, false, true);
     }
-    const at: sorz.settings.Settings.JoinAddress = .{ .ip = .{ 10, 0, 0, 1 }, .port = 7000 };
+    const at: sorz.settings.net_screens.NetOptions.JoinAddress = .{ .ip = .{ 10, 0, 0, 1 }, .port = 7000 };
 
     // Joined: a client, welcomed in the host's lobby; DISCONNECT: its own again, the host's port
     // its own, the host without it.

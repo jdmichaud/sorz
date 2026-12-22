@@ -787,8 +787,7 @@ pub fn build(b: *std.Build) void {
     // a dropped connection, a planted difference named; with three and four machines too), and
     // two, three and four agent hosts over WebSockets (tools/check_netplay.sh, check_netplay_many.sh:
     // the host alone into round 1, the guests joining mid-round, the same state and sound; and
-    // check_netplay_join.sh and check_netplay_found.sh: the second game joining from NETWORK PLAY,
-    // at an address typed or from the games found).
+    // check_netplay_found.sh: the second game joining from NETWORK PLAY, from the games found).
     // `-Dnetplay-only=FLOW,...` runs some of the flows.
     const netplay_check_step = b.step("netplay-check", "Play network play's flows on the content of -Drom=ROM: own menus, joins at the select and mid-round, leaving, a dropped connection, a planted difference, with 2 to 4 machines; 2, 3 and 4 agent hosts over WebSockets");
     const netplay_only = b.option([]const u8, "netplay-only", "netplay-check: the flows to run (comma-separated: own_menus, select, round, away, difference, select_four...)");
@@ -821,22 +820,14 @@ pub fn build(b: *std.Build) void {
             netplay_check.expectExitCode(0);
             netplay_check.has_side_effects = true;
             netplay_check_step.dependOn(&netplay_check.step);
-            // A game joining another from NETWORK PLAY (tools/check_netplay_join.sh), after it:
-            // their ports apart.
-            const join_check = b.addSystemCommand(&.{ "sh", "tools/check_netplay_join.sh" });
-            join_check.addArtifactArg(agent_exe);
-            join_check.addArg(rom);
-            join_check.expectExitCode(0);
-            join_check.has_side_effects = true;
-            join_check.step.dependOn(&netplay_check.step);
-            netplay_check_step.dependOn(&join_check.step);
-            // And from the games found on the network (tools/check_netplay_found.sh), after it.
+            // A game joining another from the games found in NETWORK PLAY
+            // (tools/check_netplay_found.sh), after it: their ports apart.
             const found_check = b.addSystemCommand(&.{ "sh", "tools/check_netplay_found.sh" });
             found_check.addArtifactArg(agent_exe);
             found_check.addArg(rom);
             found_check.expectExitCode(0);
             found_check.has_side_effects = true;
-            found_check.step.dependOn(&join_check.step);
+            found_check.step.dependOn(&netplay_check.step);
             netplay_check_step.dependOn(&found_check.step);
             // Three and four agent hosts over WebSockets (tools/check_netplay_many.sh), one after
             // the other: their ports apart.
