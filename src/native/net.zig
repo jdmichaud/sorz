@@ -24,6 +24,7 @@
 //! choice (`closeWith`), messages longer than the game's (`Options.max_message_len`,
 //! `sendLong`), and pings that find a peer gone without a word (`Options.keepalive_ms`).
 const std = @import("std");
+const builtin = @import("builtin");
 const sorz = @import("sorz");
 const platform = sorz.platform;
 const ws = @import("websocket.zig");
@@ -787,6 +788,7 @@ fn acceptLoop(t: *WebSocketTransport, server_value: Io.net.Server) Io.Cancelable
 /// connection of the game.
 fn serveRequest(t: *WebSocketTransport, stream: Io.net.Stream) Io.Cancelable!void {
     const io = t.io;
+    noDelay(stream);
     var counted = true;
     defer if (counted) {
         t.lock();
@@ -966,11 +968,23 @@ fn addressText(ip: Io.net.IpAddress) platform.NetAddress {
 }
 
 fn connectTo(io: Io, host: []const u8, port: u16) !Io.net.Stream {
-    if (Io.net.IpAddress.parse(host, port)) |ip| {
-        return ip.connect(io, .{ .mode = .stream });
-    } else |_| {}
-    const name = try Io.net.HostName.init(host);
-    return name.connect(io, port, .{ .mode = .stream });
+    const stream = if (Io.net.IpAddress.parse(host, port)) |ip|
+        try ip.connect(io, .{ .mode = .stream })
+    else |_|
+        try (try Io.net.HostName.init(host)).connect(io, port, .{ .mode = .stream });
+    noDelay(stream);
+    return stream;
+}
+
+/// Sends each message as it is written (TCP_NODELAY), as browsers do with their WebSockets.
+/// Otherwise a small message waits until the last one is acknowledged, and the other machine
+/// holds its acknowledgements up to 40 ms: over Wi-Fi a game's pads came in bursts, and two
+/// handhelds waited for each other a third of the time. Not on Windows yet: its sockets are
+/// driver handles that std.Io sets through calls of its own (`setSocketOptionAfd`).
+fn noDelay(stream: Io.net.Stream) void {
+    if (builtin.os.tag == .windows) return;
+    const on: c_int = 1;
+    std.posix.setsockopt(stream.socket.handle, std.posix.IPPROTO.TCP, std.posix.TCP.NODELAY, std.mem.asBytes(&on)) catch {};
 }
 
 /// Reads frames until the connection ends: whole messages go to the game, pings are answered,
