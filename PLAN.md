@@ -1135,7 +1135,7 @@ machine in network play; CPUs in the free places and several local players a mac
     and joined it from the list. Windows is not checked: Wine 10 refuses the socket calls of
     Zig's Windows I/O (BAD_DEVICE_TYPE, the old network play's too), and no Windows machine is
     here. A person playing the two handhelds' games is still to do.
-- [ ] **73 — JOIN A GAME: the games found, nothing else** — Depends: 72.
+- [x] **73 — JOIN A GAME: the games found, nothing else** — Depends: 72.
   - The user, on the RG ARC (2026-12-22): JOIN A GAME read NO GAME FOUND YET, ADDRESS
     192.168.1.1:8000 and JOIN; it seemed to show the game itself, and after several explanations
     what ADDRESS and JOIN were for was still not clear. The user's decision: remove them; a game
@@ -1154,6 +1154,10 @@ machine in network play; CPUs in the free places and several local players a mac
   - Gate: zig build test (the rows, the list, a game chosen joined at its address; a record with
     the old field read whole; NAME given, edited, kept); check_netplay_found.sh; the screen seen
     in the agent's pictures, with no game and with one; the build on both handhelds.
+  - [x] Checked 2026-12-22: zig build test; zig build netplay-check (check_netplay_found.sh among
+    it). The agent's pictures: no game (the three lines), a named game listed (`CSZ   JOIN`),
+    NAME edited, the host's lobby with NAME. Build 1a84f10 on the H700 and the RG ARC. The user
+    has not tried it on them yet.
 
 ## Standing rule
 
