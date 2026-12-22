@@ -111,6 +111,9 @@ pub fn process(
     sound_from: u32,
     presses: []const Press,
     shots: []const Shot,
+    /// At the game's own speed: each update at its tick's time, as a display paces the game
+    /// (otherwise as fast as the machine goes, the clock simulated).
+    realtime: bool,
     out: *std.Io.Writer,
 ) !bool {
     var side: native.cli.Netplay = undefined;
@@ -136,9 +139,14 @@ pub fn process(
     var last_tick: u32 = 0;
     var finished = false;
     var updates: u64 = 0;
+    var due = last_progress;
     var place_at: ?u64 = null;
     var found_at: ?u64 = null;
     while (updates < frames) : (updates += 1) {
+        if (realtime) {
+            const now = std.Io.Clock.awake.now(io).toNanoseconds();
+            if (due > now) try io.sleep(.fromNanoseconds(@intCast(due - now)), .awake);
+        }
         if (until_session) |n| if (game.netplay) |np| if (np.inSession() and np.tick() >= n) break;
         if (place_at == null and updates >= script.plainEnd()) if (game.netplay) |np| {
             const st = np.hostStatus();
@@ -172,12 +180,14 @@ pub fn process(
             last_tick = game.state.tick;
             last_progress = now;
             backend.advance(frame_ns);
+            due += frame_ns;
         } else {
             if (now - last_progress > stall_ns) break;
             // While it holds, the clock follows the real time the peer takes, so that the
             // session's timers (the pings, a silent connection) count real time.
             try io.sleep(.fromMilliseconds(1), .awake);
             backend.advance(std.time.ns_per_ms);
+            due = std.Io.Clock.awake.now(io).toNanoseconds();
         }
     }
     const np = game.netplay;
