@@ -1157,7 +1157,7 @@ machine in network play; CPUs in the free places and several local players a mac
   - [x] Checked 2026-12-22: zig build test; zig build netplay-check (check_netplay_found.sh among
     it). The agent's pictures: no game (the three lines), a named game listed (`CSZ   JOIN`),
     NAME edited, the host's lobby with NAME. Build 1a84f10 on the H700 and the RG ARC. The user
-    has not tried it on them yet.
+    has not tried it on them yet. Then, the user: with no game, just NO GAME FOUND.
 
 ## Standing rule
 
