@@ -6,8 +6,7 @@
 //!   the games heard on the local network, up to three, each a line with its host's address and
 //!   its player's name, and JOIN, OBSERVE or why it can't be entered (the cursor passes a game
 //!   that can't). A, B, C or START on a game joins it: this machine becomes that host's client
-//!   (network_play.zig). With none, the three rows say that the game looks for them and when one
-//!   appears. Then HOST A GAME: NAME (this machine's player's, which other machines' lists show:
+//!   (network_play.zig). With none, NO GAME FOUND. Then HOST A GAME: NAME (this machine's player's, which other machines' lists show:
 //!   A, B or C edits it a letter at a time, up and down turning the letter, left and right moving,
 //!   A, B, C or START keeping it, Escape or BACK leaving it as it was), PLAYERS (2 to 4: the
 //!   places of the game, one player a machine, the host's player 1; DESIGN.md 10.7, E4), PORT (the native host's, which it listens at once its
@@ -447,7 +446,7 @@ pub const NetOptions = struct {
         if (join) {
             try p.text(label_col, self.rowOf(.found_0) - 1, "JOIN A GAME", .bright);
             try p.text(label_col, self.rowOf(.name) - 1, "HOST A GAME", .bright);
-            if (self.found_count == 0) for (looking, 0..) |line, i| try p.text(label_col, self.rowOf(.found_0) + i, line, .plain);
+            if (self.found_count == 0) try p.text(label_col, self.rowOf(.found_0), "NO GAME FOUND", .plain);
             for (self.found[0..self.found_count], 0..) |*f, i| {
                 const r = foundRow(i);
                 const tone: panel_mod.Tone = if (r == self.row) .bright else .dim;
@@ -508,9 +507,6 @@ pub const NetOptions = struct {
         if (arrow) p.arrowAt(col, @intCast(self.rowOf(self.row)));
     }
 };
-
-/// JOIN A GAME's rows while no game is heard.
-const looking = [_][]const u8{ "LOOKING FOR GAMES ON THE NETWORK.", "A GAME APPEARS HERE ONCE ITS HOST", "CHOOSES START SERVER." };
 
 /// The letters a name takes, in their order.
 const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
