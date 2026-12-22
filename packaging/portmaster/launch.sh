@@ -54,7 +54,11 @@ mkdir -p "$GAMEDIR/conf/sorz/saves"
 # Undoes what follows when the script ends, however it ends.
 gptokeyb_pid=""
 gbm_dir=""
+governors=()
 cleanup() {
+  for saved in "${governors[@]}"; do
+    echo "${saved#*=}" > "${saved%%=*}/scaling_governor"
+  done
   # Where PortMaster starts gptokeyb through sudo, the PID is sudo's, and sudo passes on no signal
   # from this script: gptokeyb, its child, is stopped by its own PID.
   if [ -n "$gptokeyb_pid" ]; then
@@ -63,6 +67,16 @@ cleanup() {
   [ -n "$gbm_dir" ] && rm -r "$gbm_dir"
 }
 trap cleanup EXIT
+
+# The processor at its full speed while the game runs, each policy's governor put back after.
+# Under the game's light load a governor that follows the load (the RG ARC's) keeps the clock low,
+# and the frames that cost more then miss the display's.
+for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+  [ -w "$policy/scaling_governor" ] || continue
+  grep -qw performance "$policy/scaling_available_governors" 2> /dev/null || continue
+  governors+=("$policy=$(cat "$policy/scaling_governor")")
+  echo performance > "$policy/scaling_governor"
+done
 
 # SDL loads libgbm.so.1, which some systems name only libgbm.so. The port's folder may be on a FAT
 # card, which holds no links, so the name that SDL expects links to it from a folder in the
