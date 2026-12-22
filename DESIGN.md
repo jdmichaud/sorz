@@ -475,23 +475,25 @@ are its own, driven by its player alone. The host and its clients:
   client sees player 1's cursor come, its own screen, cursor and choice as they were (a choice made
   keeps its portrait, player 1's cursor moving on).
 - **Joining from NETWORK PLAY.** On a native game whose server isn't running, NETWORK PLAY's
-  screen starts with JOIN A GAME: the games found on the local network, ADDRESS, the host's
-  address and port, edited a digit at a time like PORT (the last one joined is kept in the
-  settings), and JOIN. HOST A GAME's options follow. The part is hidden while the server runs.
-- **The games found.** While its session is open, a native host sends a beacon once a second, a
-  UDP broadcast to port 8000: its port, its player's name, its players and places, what its game
-  is doing, whether it has a place free or takes observers, its protocol and its game data. While
-  JOIN A GAME shows, the game hears them and lists up to three games, for example
-  `JDM 1 OF 2 MENU   JOIN`. The last word says what this machine can do there: JOIN, OBSERVE, or
-  why not (FULL, OTHER VERSION, OTHER DATA). A game that can't be entered is grey and the cursor
-  skips it. Choosing a game joins it at the beacon's sender's address, like JOIN. A game not
-  heard for 3 seconds leaves the list, and the cursor stays on its game as others come and go. A
-  browser can't send or hear beacons; a network that blocks broadcasts shows no game, and ADDRESS
-  is the way in. JOIN makes the running game a client of that host: its
-  menu is a client's, with DISCONNECT at the end. It becomes its own game again, at its own menu,
-  on DISCONNECT or Escape at that menu, when the host refuses it, stops its server or quits, and
+  screen starts with JOIN A GAME: the games found on the local network, one line each, for
+  example `JDM   JOIN`. Choosing a line joins that game. With none, the lines say so: LOOKING FOR
+  GAMES ON THE NETWORK. A GAME APPEARS HERE ONCE ITS HOST CHOOSES START SERVER. HOST A GAME
+  follows, with NAME first: the name other machines' lists show, three random letters until the
+  player changes them, a letter at a time. It is the player's name in the settings, the one a
+  client gives too. The JOIN A GAME part is hidden while the server runs.
+- **After joining.** Joining makes the running game a client of that host: its menu is a
+  client's, with DISCONNECT at the end. It becomes its own game again, at its own menu, on
+  DISCONNECT or Escape at that menu, when the host refuses it, stops its server or quits, and
   when the host can't be reached for 5 seconds outside a game. A notice says why. A `--join`
   client stays a client for its whole run.
+- **The games found.** While its session is open, a native host sends a beacon once a second, a
+  UDP broadcast to port 8000: its port, its NAME, its players and places, what its game is doing,
+  whether it has a place free or takes observers, its protocol and its game data. While JOIN A
+  GAME shows, the game hears them and lists up to three games, each by its host's NAME. The last
+  word says what this machine can do there: JOIN, OBSERVE, or why not (FULL, OTHER VERSION,
+  OTHER DATA); the cursor skips a game that can't be entered. A game not heard for 3 seconds
+  leaves the list, and the cursor stays on its game as others come and go. A browser can't send
+  or hear beacons. On a network that blocks broadcasts no game appears: `--join` is the way in.
 - **JOIN** goes to the client's own character select, and joins the host's game in the first free
   place among its PLAYERS (player 2, then 3, then 4); a game whose places are all taken offers no
   JOIN, only OBSERVE. At the host's select, the players meet there and each sees the others'
