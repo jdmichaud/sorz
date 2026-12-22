@@ -476,10 +476,9 @@ are its own, driven by its player alone. The host and its clients:
   keeps its portrait, player 1's cursor moving on).
 - **Joining from NETWORK PLAY.** On a native game whose server isn't running, NETWORK PLAY's
   screen starts with JOIN A GAME: the games found on the local network, one line each, for
-  example `JDM   JOIN`. Choosing a line joins that game. With none, the lines say so: LOOKING FOR
-  GAMES ON THE NETWORK. A GAME APPEARS HERE ONCE ITS HOST CHOOSES START SERVER. HOST A GAME
-  follows, with NAME first: the name other machines' lists show, three random letters until the
-  player changes them, a letter at a time. It is the player's name in the settings, the one a
+  example `JDM   JOIN`. Choosing a line joins that game. With none, it reads NO GAME FOUND. HOST A
+  GAME follows, with NAME first: the name other machines' lists show, three random letters until
+  the player changes them, a letter at a time. It is the player's name in the settings, the one a
   client gives too. The JOIN A GAME part is hidden while the server runs.
 - **After joining.** Joining makes the running game a client of that host: its menu is a
   client's, with DISCONNECT at the end. It becomes its own game again, at its own menu, on
