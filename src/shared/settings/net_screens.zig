@@ -7,8 +7,10 @@
 //!   its player's name, and JOIN, OBSERVE or why it can't be entered (the cursor passes a game
 //!   that can't). A, B, C or START on a game joins it: this machine becomes that host's client
 //!   (network_play.zig). With none, the three rows say that the game looks for them and when one
-//!   appears. Then HOST A GAME: PLAYERS (2 to 4: the places of the game, one player a machine, the
-//!   host's player 1; DESIGN.md 10.7, E4), PORT (the native host's, which it listens at once its
+//!   appears. Then HOST A GAME: NAME (this machine's player's, which other machines' lists show:
+//!   A, B or C edits it a letter at a time, up and down turning the letter, left and right moving,
+//!   A, B, C or START keeping it, Escape or BACK leaving it as it was), PLAYERS (2 to 4: the
+//!   places of the game, one player a machine, the host's player 1; DESIGN.md 10.7, E4), PORT (the native host's, which it listens at once its
 //!   server starts: fixed from then on; none on a page), OBSERVERS (whether the session takes
 //!   them), SAME CHARACTER (whether two players may choose one character: always with 4 players,
 //!   who cannot all differ),
@@ -111,6 +113,11 @@ pub const NetOptions = struct {
     joins: bool = false,
     /// The address of the game chosen in the list, which this machine joins (`Action.join`).
     joining: ?JoinAddress = null,
+    /// This machine's player's name (the settings'), which other machines' lists show; the letter
+    /// of it edited, and the name before the edit.
+    name: [3]u8 = "AAA".*,
+    editing_name: ?u2 = null,
+    name_before: [3]u8 = "AAA".*,
     /// The games heard on the network, in the order they came (`setFound`).
     found: [max_found]Found = undefined,
     found_count: u8 = 0,
@@ -140,8 +147,8 @@ pub const NetOptions = struct {
     /// The players of this machine, whose keys work the screen.
     players: usize = 1,
 
-    pub const Row = enum(u8) { found_0, found_1, found_2, players, port, observers, same_character, join_in_progress, server, game, exit };
-    pub const Action = enum { start_server, stop_server, start_game, return_to_game, join };
+    pub const Row = enum(u8) { found_0, found_1, found_2, name, players, port, observers, same_character, join_in_progress, server, game, exit };
+    pub const Action = enum { start_server, stop_server, start_game, return_to_game, join, rename };
 
     /// A game's address: an IPv4 address and a port.
     pub const JoinAddress = struct {
@@ -180,12 +187,12 @@ pub const NetOptions = struct {
             return f.can == .join or f.can == .observe;
         }
 
-        /// Its line: its host's address, as the host's lobby shows it after CONNECTED, and its
-        /// player's name if given: `192.168.1.97 JDM`.
+        /// Its line: its host's name, NAME on its screen (`JDM`); a host without one (a build
+        /// before NAME) by its address.
         fn line(f: *const Found, buf: *[24]u8) []const u8 {
             const ip = f.ip;
             if (f.name[0] == ' ') return std.fmt.bufPrint(buf, "{d}.{d}.{d}.{d}", .{ ip[0], ip[1], ip[2], ip[3] }) catch unreachable;
-            return std.fmt.bufPrint(buf, "{d}.{d}.{d}.{d} {s}", .{ ip[0], ip[1], ip[2], ip[3], f.name }) catch unreachable;
+            return std.fmt.bufPrint(buf, "{s}", .{f.name}) catch unreachable;
         }
 
         fn canText(f: *const Found) []const u8 {
@@ -263,6 +270,24 @@ pub const NetOptions = struct {
     /// Takes one event.
     pub fn handle(self: *NetOptions, settings: *const Settings, e: platform.Event) Result {
         const nav = navOf(settings, self.players, e) orelse return .stay;
+        if (self.editing_name) |*at| {
+            switch (nav) {
+                .left => at.* = if (at.* == 0) 2 else at.* - 1,
+                .right => at.* = if (at.* == 2) 0 else at.* + 1,
+                .up, .down => self.name[at.*] = turnLetter(self.name[at.*], nav == .down),
+                .choose, .start => {
+                    self.editing_name = null;
+                    if (std.mem.eql(u8, &self.name, &self.name_before)) return .stay;
+                    self.action = .rename;
+                    return .acted;
+                },
+                .back => {
+                    self.name = self.name_before;
+                    self.editing_name = null;
+                },
+            }
+            return .stay;
+        }
         if (self.editing) |*at| {
             const port = self.port.?;
             switch (nav) {
@@ -286,6 +311,10 @@ pub const NetOptions = struct {
             .left, .right => self.change(nav == .right),
             .choose => switch (self.row) {
                 .server, .game, .exit, .found_0, .found_1, .found_2 => return self.act(self.row),
+                .name => {
+                    self.name_before = self.name;
+                    self.editing_name = 0;
+                },
                 .port => {
                     self.port_before = self.port.?;
                     self.editing = 0;
@@ -396,7 +425,7 @@ pub const NetOptions = struct {
             // JOIN A GAME's heading above the games heard (three rows, whether there are or
             // not), a blank and HOST A GAME's above PLAYERS.
             if (join and x == .found_0) row += 1;
-            if (join and x == .players) row += 2;
+            if (join and x == .name) row += 2;
             if (x == .server) row += 1;
             if (x == r) return row;
             row += 1;
@@ -417,7 +446,7 @@ pub const NetOptions = struct {
         const join = self.joinShown();
         if (join) {
             try p.text(label_col, self.rowOf(.found_0) - 1, "JOIN A GAME", .bright);
-            try p.text(label_col, self.rowOf(.players) - 1, "HOST A GAME", .bright);
+            try p.text(label_col, self.rowOf(.name) - 1, "HOST A GAME", .bright);
             if (self.found_count == 0) for (looking, 0..) |line, i| try p.text(label_col, self.rowOf(.found_0) + i, line, .plain);
             for (self.found[0..self.found_count], 0..) |*f, i| {
                 const r = foundRow(i);
@@ -428,6 +457,7 @@ pub const NetOptions = struct {
             }
         }
         const rows = [_]struct { Row, []const u8, ?[]const u8 }{
+            .{ .name, "NAME", &self.name },
             .{ .players, "PLAYERS", places_text },
             .{ .port, "PORT", port_text },
             .{ .observers, "OBSERVERS", if (self.observers) "YES" else "NO" },
@@ -443,6 +473,12 @@ pub const NetOptions = struct {
             const tone: panel_mod.Tone = if (r[0] == self.row) .bright else .dim;
             const row = self.rowOf(r[0]);
             try p.text(label_col, row, r[1], tone);
+            if (r[0] == .name) if (self.editing_name) |at| {
+                // Its three letters apart, as the port's digits, the one edited bright.
+                for (self.name, 0..) |ch, i| try p.text(value_col + 2 * i, row, &.{ch}, if (i == at) .bright else .dim);
+                if (arrow) p.arrowAt(@intCast(value_col + 2 * @as(usize, at) - 1), @intCast(row));
+                continue;
+            };
             if (r[0] == .port) if (self.editing) |at| {
                 // Its five digits apart, the one edited bright, the arrow before it.
                 var buf: [digits]u8 = undefined;
@@ -466,7 +502,7 @@ pub const NetOptions = struct {
                 try p.text(label_col, top + 2 + i, c.line(&buf), .plain);
             }
         }
-        if (self.editing != null) return;
+        if (self.editing != null or self.editing_name != null) return;
         const action = self.row == .server or self.row == .game or self.row == .exit or foundIndex(self.row) != null;
         const col: i32 = if (action) label_col - 1 else value_col - 1;
         if (arrow) p.arrowAt(col, @intCast(self.rowOf(self.row)));
@@ -478,6 +514,13 @@ const looking = [_][]const u8{ "LOOKING FOR GAMES ON THE NETWORK.", "A GAME APPE
 
 /// The letters a name takes, in their order.
 const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+/// A name's letter turned: the next in `letters` (`next`), or the one before, round the ends.
+fn turnLetter(ch: u8, next: bool) u8 {
+    const i = std.mem.indexOfScalar(u8, letters, ch) orelse 0;
+    const n = letters.len;
+    return letters[if (next) (i + 1) % n else (i + n - 1) % n];
+}
 
 /// A client's name entry.
 pub const NameEntry = struct {
@@ -494,11 +537,7 @@ pub const NameEntry = struct {
     pub fn handle(self: *NameEntry, settings: *const Settings, e: platform.Event) Result {
         const nav = navOf(settings, self.players, e) orelse return .stay;
         switch (nav) {
-            .up, .down => {
-                const i = std.mem.indexOfScalar(u8, letters, self.name[self.at]) orelse 0;
-                const n = letters.len;
-                self.name[self.at] = letters[if (nav == .down) (i + 1) % n else (i + n - 1) % n];
-            },
+            .up, .down => self.name[self.at] = turnLetter(self.name[self.at], nav == .down),
             .left => self.at = if (self.at == 0) 2 else self.at - 1,
             .right => self.at = if (self.at == 2) 0 else self.at + 1,
             .choose, .start => return .done,
@@ -632,9 +671,11 @@ test "the network options' PORT: edited a digit at a time, kept or left; fixed, 
     try testing.expectEqual(@as(?u16, 65535), o.port);
     _ = o.handle(&s, key(.escape));
     try testing.expectEqual(@as(?u16, 27000), o.port);
-    // Up from PORT goes to PLAYERS, then round to EXIT; fixed, the cursor does not take it.
+    // Up from PORT goes to PLAYERS, NAME, then round to EXIT; fixed, the cursor does not take it.
     _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.players, o.row);
+    _ = o.handle(&s, key(.up));
+    try testing.expectEqual(NetOptions.Row.name, o.row);
     _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.exit, o.row);
     var fixed = (NetOptions{ .port = 8000, .port_fixed = true }).open();
@@ -648,16 +689,17 @@ test "JOIN A GAME: above HOST A GAME, the cursor on PORT as without it; gone whi
     var o = (NetOptions{ .port = 8000, .joins = true }).open();
     try testing.expectEqual(NetOptions.Row.port, o.row);
     try testing.expectEqual(@as(usize, 6), o.rowOf(.found_0));
-    try testing.expectEqual(@as(usize, 11), o.rowOf(.players));
-    // No game: up from PORT, PLAYERS, then round to EXIT; START on a value is START GAME.
-    for (0..2) |_| _ = o.handle(&s, key(.up));
+    try testing.expectEqual(@as(usize, 11), o.rowOf(.name));
+    try testing.expectEqual(@as(usize, 12), o.rowOf(.players));
+    // No game: up from PORT, PLAYERS, NAME, then round to EXIT; START on a value is START GAME.
+    for (0..3) |_| _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.exit, o.row);
     o.row = .port;
     try testing.expectEqual(Result.done, o.handle(&s, key(.enter)));
     try testing.expectEqual(NetOptions.Action.start_game, o.action);
     // The server started: the part goes, the cursor never on it; stopped, back.
     o.served(true, true, null);
-    try testing.expectEqual(@as(usize, 5), o.rowOf(.players));
+    try testing.expectEqual(@as(usize, 6), o.rowOf(.players));
     o.setFound(&.{.{ .ip = .{ 192, 168, 1, 9 }, .port = 8000, .name = "JDM".*, .players = 1, .places = 2, .game = .none, .can = .join }});
     for (0..12) |_| {
         _ = o.handle(&s, key(.down));
@@ -666,11 +708,37 @@ test "JOIN A GAME: above HOST A GAME, the cursor on PORT as without it; gone whi
     o.row = .server;
     o.served(false, true, null);
     try testing.expectEqual(NetOptions.Row.server, o.row);
-    try testing.expectEqual(@as(usize, 11), o.rowOf(.players));
-    // A machine that cannot join (a page) has no such part.
+    try testing.expectEqual(@as(usize, 12), o.rowOf(.players));
+    // A machine that cannot join (a page) has no such part: NAME first.
     const page = (NetOptions{}).open();
     try testing.expectEqual(NetOptions.Row.observers, page.row);
-    try testing.expectEqual(@as(usize, 5), page.rowOf(.players));
+    try testing.expectEqual(@as(usize, 5), page.rowOf(.name));
+}
+
+test "NAME: edited a letter at a time; kept, the game renames; Escape leaves it as it was" {
+    const s: Settings = .{};
+    var o = (NetOptions{ .port = 8000, .joins = true, .name = "JDM".* }).open();
+    o.row = .name;
+    _ = o.handle(&s, key(.z));
+    try testing.expectEqual(@as(?u2, 0), o.editing_name);
+    // Down: the next letter (J to K); left round to the last, up: M to L.
+    _ = o.handle(&s, key(.down));
+    _ = o.handle(&s, key(.left));
+    _ = o.handle(&s, key(.up));
+    try testing.expectEqualSlices(u8, "KDL", &o.name);
+    try testing.expectEqual(Result.acted, o.handle(&s, key(.enter)));
+    try testing.expectEqual(NetOptions.Action.rename, o.action);
+    try testing.expect(o.editing_name == null);
+    // Escape: as it was; kept unchanged: nothing to do.
+    _ = o.handle(&s, key(.z));
+    _ = o.handle(&s, key(.down));
+    _ = o.handle(&s, key(.escape));
+    try testing.expectEqualSlices(u8, "KDL", &o.name);
+    _ = o.handle(&s, key(.z));
+    try testing.expectEqual(Result.stay, o.handle(&s, key(.z)));
+    // START on it, not edited: START GAME, as on any value.
+    try testing.expectEqual(Result.done, o.handle(&s, key(.enter)));
+    try testing.expectEqual(NetOptions.Action.start_game, o.action);
 }
 
 test "the games heard: listed in their order, the cursor kept on its game, one that can't be entered passed" {
@@ -681,9 +749,10 @@ test "the games heard: listed in their order, the cursor kept on its game, one t
         }
     };
     var o = (NetOptions{ .port = 8000, .joins = true }).open();
-    // Up from PORT: PLAYERS, then the games from the last (one that cannot be entered passed).
+    // Up from PORT: PLAYERS, NAME, then the games from the last (one that cannot be entered
+    // passed).
     o.setFound(&.{ game.of(10, .join), game.of(11, .other_version), game.of(12, .observe) });
-    for (0..2) |_| _ = o.handle(&s, key(.up));
+    for (0..3) |_| _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.found_2, o.row);
     _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.found_0, o.row);
@@ -694,7 +763,7 @@ test "the games heard: listed in their order, the cursor kept on its game, one t
     o.setFound(&.{ game.of(9, .join), game.of(12, .observe) });
     try testing.expectEqual(NetOptions.Row.found_1, o.row);
     o.setFound(&.{game.of(9, .join)});
-    try testing.expectEqual(NetOptions.Row.players, o.row);
+    try testing.expectEqual(NetOptions.Row.name, o.row);
     // A game chosen: joined at its address.
     o.setFound(&.{ game.of(9, .join), game.of(13, .full) });
     o.row = .found_0;
@@ -704,16 +773,15 @@ test "the games heard: listed in their order, the cursor kept on its game, one t
     // At most three; the rows the same whether there are games or not.
     o.setFound(&.{ game.of(1, .join), game.of(2, .join), game.of(3, .join), game.of(4, .join) });
     try testing.expectEqual(@as(u8, 3), o.found_count);
-    try testing.expectEqual(@as(usize, 11), o.rowOf(.players));
-    // A game's line: its host's address and its player's name, if given; the longest ends two
-    // columns before what this machine can do there.
+    try testing.expectEqual(@as(usize, 12), o.rowOf(.players));
+    // A game's line: its host's name; without one, its address, which ends two columns before
+    // what this machine can do there.
     var buf: [24]u8 = undefined;
-    try testing.expectEqualStrings("192.168.1.1 JDM", o.found[0].line(&buf));
+    try testing.expectEqualStrings("JDM", o.found[0].line(&buf));
     var other = o.found[0];
     other.name = "   ".*;
-    try testing.expectEqualStrings("192.168.1.1", other.line(&buf));
-    other.name = "JDM".*;
     other.ip = .{ 192, 168, 100, 100 };
+    try testing.expectEqualStrings("192.168.100.100", other.line(&buf));
     try testing.expect(label_col + other.line(&buf).len + 2 <= value_col);
 }
 

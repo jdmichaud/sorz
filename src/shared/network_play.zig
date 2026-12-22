@@ -381,6 +381,15 @@ fn offerOf(g: *const Game, np: *const net.Netplay) Offer {
     return o;
 }
 
+/// Three letters from A to Z, from `seed`.
+fn randomName(seed: u64) [3]u8 {
+    var prng = std.Random.DefaultPrng.init(seed);
+    const r = prng.random();
+    var n: [3]u8 = undefined;
+    for (&n) |*ch| ch.* = 'A' + r.uintLessThan(u8, 26);
+    return n;
+}
+
 /// The host's player's name in its game: its settings' name, when given.
 fn hostName(g: *const Game) ?[3]u8 {
     return if (g.settings.named()) g.settings.name else null;
@@ -452,6 +461,13 @@ fn takes(s: *const State, o: Offer, join_in_progress: bool, character: ?Characte
 /// (`over_game`: at once, the game running on under it).
 pub fn openLobby(g: *Game, p: *platform.Platform, over_game: bool) void {
     const np = g.netplay orelse return;
+    // A game without a name gets one, three random letters (the clock's, not the game's), kept:
+    // other machines' lists show it.
+    if (!g.settings.named()) {
+        g.settings.name = randomName(p.nowNs());
+        g.writeSettings(&g.settings);
+        np.rename(p, g.settings.name);
+    }
     const o = g.net.options;
     const options: NetOptions = .{
         .places = o.places,
@@ -461,6 +477,7 @@ pub fn openLobby(g: *Game, p: *platform.Platform, over_game: bool) void {
         .port = np.port(),
         .port_fixed = np.portFixed(),
         .joins = np.port() != null,
+        .name = g.settings.name,
         .serving = np.open,
         .address = if (np.open) p.netAddress() orelse .{} else .{},
         .in_game = over_game,
@@ -496,6 +513,12 @@ pub fn lobbyAction(g: *Game, p: *platform.Platform, x: *NetOptions, result: sett
         .acted => {
             switch (x.action) {
                 .start_server => openServer(g, p, x),
+                // NAME kept: the settings', the one the session and the beacon give.
+                .rename => {
+                    g.settings.name = x.name;
+                    g.writeSettings(&g.settings);
+                    np.rename(p, x.name);
+                },
                 else => {
                     np.stopSession(p);
                     // The game its player left goes with its client: the menu under the lobby.

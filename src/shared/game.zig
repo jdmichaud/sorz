@@ -628,7 +628,7 @@ pub const Game = struct {
     }
 
     /// Writes `settings` as the record; a failure is told, and the settings stay for this run.
-    fn writeSettings(self: *Game, settings: *const settings_mod.Settings) void {
+    pub fn writeSettings(self: *Game, settings: *const settings_mod.Settings) void {
         const storage = self.config orelse return;
         settings_mod.record.save(storage, settings) catch |err| {
             std.log.warn("the settings cannot be saved: {s}", .{@errorName(err)});
