@@ -1174,6 +1174,17 @@ machine in network play; CPUs in the free places and several local players a mac
     a little (up to 8% of a second). The user's solo stutter on the ARC was not seen: launched
     by EmulationStation with the user's settings, round 1 played by injected presses of its
     gamepad, 60 page flips every second for 68 s. The user has not tried the build yet.
+- [ ] **75 — A tick a display frame** — Depends: 74.
+  - The user saw the game stutter on the RG ARC, solo and in network play. Its sound device takes
+    the queue in lumps, and the ticks follow the queue: in round 1 only 44% of the frames ran one
+    tick, 28% none and 28% two (an instrumented build, 200 s of play by injected presses), at 60
+    frames a second. When the updates come at the tick's rate within 0.5% (a 60 Hz display), each
+    runs one tick (two after a missed frame), and each tick's sound is stretched to a display
+    frame's time, a correction keeping the queue's length (at most 0.5%); otherwise the queue
+    paces the ticks as before. Network play's balancing drops a tick now and then instead.
+  - Gate: zig build test (the pace: lock, a tick a frame, a missed frame, a drop, the stretch);
+    zig build netplay-check; on the ARC, the instrumented build launched by EmulationStation and
+    played: one tick in nearly every frame of a round; the sound heard (no crackle) by the user.
 
 ## Standing rule
 
