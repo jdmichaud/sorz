@@ -22,9 +22,10 @@ sorz sor.md
 
 `sorz --help` lists the options. To play with a second player over the network, choose
 NETWORK PLAY in the menu, then START SERVER: the screen shows your address. The other player
-chooses NETWORK PLAY too: JOIN A GAME lists the games on the local network, or takes the address
-under ADDRESS, then JOIN. They can also open `http://YOUR-ADDRESS:8000` in a browser, or run
-`sorz sor.md --join ws://YOUR-ADDRESS:8000`. The games are found with UDP broadcasts on port 8000.
+chooses NETWORK PLAY too: your game appears under JOIN A GAME, and they choose it. The games are
+found with UDP broadcasts on port 8000; on a network that blocks them, the other player runs
+`sorz sor.md --join ws://YOUR-ADDRESS:8000` instead, or opens `http://YOUR-ADDRESS:8000` in a
+browser.
 
 To host network play on a Linux server, run the relay as a locked-down systemd service:
 `tools/sorz-runner install sor.md`, then `tools/sorz-runner start|stop|uninstall`. Its `--help`
