@@ -75,6 +75,7 @@ const library = @import("library.zig");
 const json = @import("formats/json.zig");
 const picture = @import("picture.zig");
 const sound_out = @import("sound_out.zig");
+const Pace = @import("pace.zig").Pace;
 const net = @import("net/root.zig");
 const View = @import("view.zig").View;
 const transfers = @import("screens/transfers.zig");
@@ -154,7 +155,7 @@ pub fn transfersOf(due: *Due, turn: *const scene.Turn) Due {
 
 /// A tick's sound: its frames from the sounds it asked for and the frame's holds and work
 /// (`transfersOf`).
-pub fn tickSound(sound: *sound_out.SoundOut, due: *Due, turn: *const scene.Turn, stretch_ppm: u32) []const i16 {
+pub fn tickSound(sound: *sound_out.SoundOut, due: *Due, turn: *const scene.Turn, stretch_ppm: i32) []const i16 {
     const frame = transfersOf(due, turn);
     return sound.play(stretch_ppm, turn.requests_now.slice(), turn.requests.slice(), turn.sound_driver, turn.sound_restart, turn.lag == .middle, frame.held, frame.work);
 }
@@ -395,6 +396,8 @@ pub const Game = struct {
     clock_base_ns: u64 = 0,
     clock_ticks: u64 = 0,
     clock_ppm: u32 = 0,
+    /// A tick a display frame when the display runs at the tick's rate (pace.zig).
+    pace: Pace = .{},
     /// Network play: the session each tick's pads come from (null: the local controls).
     netplay: ?*net.Netplay = null,
     /// Network play's state on this machine (network_play.zig): the host's or the client's.
@@ -1204,6 +1207,7 @@ pub const Game = struct {
         network_play.lists(self, p);
         self.frameStats();
         network_play.stats(self);
+        if (self.pacing == .clock) self.pace.begin(p.nowNs());
         if (self.holding()) {
             self.hold(p);
         } else switch (self.pacing) {
@@ -1304,6 +1308,7 @@ pub const Game = struct {
     fn hold(self: *Game, p: *platform.Platform) void {
         self.clock_base_ns = p.nowNs();
         self.clock_ticks = 0;
+        self.pace.held();
         self.fadeOut(p);
     }
 
@@ -1316,13 +1321,20 @@ pub const Game = struct {
             const st = p.audioStatus();
             if (st.running and !st.suspended) {
                 const target = queue_ticks * s.maxFrames();
-                while (n < max_ticks_per_update and p.audioStatus().queued_frames < target) : (n += 1) {
+                // A display at the tick's rate: a tick a frame (pace.zig); a queue almost empty
+                // (after a hold, a stall) fills first. A slowed replay: the queue paces it.
+                const slow_replay = if (self.replay) |r| r.speed.slowness() != 1 else false;
+                const paced = if (!slow_replay) self.pace.ticks(self.stretchPpm(), max_ticks_per_update) else null;
+                const low = st.queued_frames < s.maxFrames();
+                while (n < max_ticks_per_update and if (paced) |due| n < due or (low and p.audioStatus().queued_frames < target) else p.audioStatus().queued_frames < target) : (n += 1) {
                     if (!self.runTick(p)) {
                         // A hold: the sound fades out rather than breaks.
                         self.fadeOut(p);
+                        self.pace.held();
                         break;
                     }
                 }
+                self.pace.measure(p.audioStatus().queued_frames, target, s.maxFrames());
                 self.clock_base_ns = now;
                 self.clock_ticks = 0;
                 return;
@@ -1371,6 +1383,14 @@ pub const Game = struct {
         return np.stretchPpm();
     }
 
+    /// The stretch of the ticks' sound: network play's balancing, and while the display paces the
+    /// ticks (pace.zig), a display frame's time and the queue's correction.
+    fn soundStretchPpm(self: *const Game) i32 {
+        const balancing = self.stretchPpm();
+        if (self.pacing == .clock and self.pace.locked) return self.pace.stretchPpm(balancing);
+        return @intCast(balancing);
+    }
+
     /// Whether this machine has a second pad for the game: two players on it, or network play's
     /// second player, another machine's (the variant whose 2 PLAYERS is this machine's player
     /// alone).
@@ -1408,7 +1428,7 @@ pub const Game = struct {
         if (turn.settings) |who| if (self.plays(who)) self.showSettings(if (turn.settings_fade) p.nowNs() else null);
         if (turn.net_request) |r| self.netRequest(p, r);
         if (self.sound) |*s| {
-            const frames = tickSound(s, &self.transfers_due, &turn, self.stretchPpm());
+            const frames = tickSound(s, &self.transfers_due, &turn, self.soundStretchPpm());
             // After a hold, the sound fades in, and the jingle of the hold stops.
             const shaped = if (self.faded) self.fade(frames, .in) else frames;
             if (self.faded) self.jingle_at = null;
@@ -1566,7 +1586,8 @@ pub const Game = struct {
         const turn = self.state.stepWith(t.pads, r.machine, if (self.scene_assets) |*a| a else null, if (self.view) |*v| &v.world_out else null);
         self.redraw = true;
         if (self.sound) |*s| {
-            const frames = self.slowed(tickSound(s, &self.transfers_due, &turn, 0), r.speed.slowness());
+            const stretch = if (r.speed.slowness() == 1) self.soundStretchPpm() else 0;
+            const frames = self.slowed(tickSound(s, &self.transfers_due, &turn, stretch), r.speed.slowness());
             const shaped = if (self.faded) self.fade(frames, .in) else frames;
             self.faded = false;
             _ = p.audioQueue(self.atVolume(shaped)) catch {};
@@ -1730,7 +1751,7 @@ pub const Game = struct {
         if (self.faded) return;
         const s = if (self.sound) |*s| s else return;
         if (p.audioStatus().queued_frames > s.maxFrames()) return;
-        const frames = self.fade(s.play(self.stretchPpm(), &.{}, &.{}, false, false, false, 0, transfers.costs.split), .out);
+        const frames = self.fade(s.play(self.soundStretchPpm(), &.{}, &.{}, false, false, false, 0, transfers.costs.split), .out);
         // Under the lobby over a game the host's player left: silent.
         _ = p.audioQueue(if (self.net.lobbyOverGame()) self.silence(frames.len) else self.atVolume(frames)) catch {};
         self.faded = true;

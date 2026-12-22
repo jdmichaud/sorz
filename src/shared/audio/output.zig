@@ -49,7 +49,7 @@ pub const Output = struct {
             for (st, 1..) |*v, i| v.* = clock.step(s, i);
             o.steps[s.number] = st;
         }
-        o.synth.resampler.rate = stretchedRate(rate, max_stretch_ppm);
+        o.synth.resampler.rate = stretchedRate(rate, @intCast(max_stretch_ppm));
         o.buffer = try gpa.alloc(i16, 2 * o.synth.maxFrames(chips.synth.cycles_per_vblank));
         o.synth.resampler.rate = rate;
         return o;
@@ -64,14 +64,16 @@ pub const Output = struct {
         o.buffer = &.{};
     }
 
-    fn stretchedRate(rate: u32, ppm: u32) u32 {
-        const r = rate + @as(u32, @intCast(@as(u64, rate) * @min(ppm, max_stretch_ppm) / 1_000_000));
+    fn stretchedRate(rate: u32, ppm: i32) u32 {
+        const max: i64 = max_stretch_ppm;
+        const p = std.math.clamp(@as(i64, ppm), -max, max);
+        const r: u32 = @intCast(@as(i64, rate) + @divTrunc(@as(i64, rate) * p, 1_000_000));
         return @min(r, chips.chip.master_clock / 1008);
     }
 
-    /// Network play's clock balancing (DESIGN.md 9): `ppm` millionths more frames an update, up
-    /// to 0.5 %.
-    pub fn stretch(o: *Output, ppm: u32) void {
+    /// `ppm` millionths more frames an update (fewer when negative), up to 0.5 %: network play's
+    /// clock balancing (DESIGN.md 9), a display's frame (pace.zig).
+    pub fn stretch(o: *Output, ppm: i32) void {
         o.synth.resampler.setRate(stretchedRate(o.rate, ppm));
     }
 

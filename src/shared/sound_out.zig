@@ -22,8 +22,14 @@ pub const tick_ps: u64 = tick_rate_denominator * 1_000_000_000_000 / tick_rate_n
 pub const channels = 2;
 pub const rate: u32 = 48000;
 
-/// The largest stretch of a tick's frames, in millionths (0.5 %).
+/// The largest stretch of a tick's frames, in millionths (0.5 %), longer or shorter.
 pub const max_stretch_ppm: u32 = 5000;
+
+/// `ppm` within the largest stretch, either way.
+pub fn clampStretch(ppm: i32) i32 {
+    const max: i32 = @intCast(max_stretch_ppm);
+    return std.math.clamp(ppm, -max, max);
+}
 
 pub const SoundOut = struct {
     /// The device's rate, in frames a second.
@@ -35,7 +41,7 @@ pub const SoundOut = struct {
     /// The game's sound, when the content has one: the sounds asked for, the sequencer, the chips.
     sound: ?audio.Sound = null,
     /// The stretch the sound's output plays at.
-    stretch_ppm: u32 = 0,
+    stretch_ppm: i32 = 0,
     /// The sounds asked for, which the next update takes.
     asked: [16]audio.sound.Id = undefined,
     asked_len: u8 = 0,
@@ -84,9 +90,9 @@ pub const SoundOut = struct {
     /// pads' reading: screens/transfers.zig), which delay the samples and the voices' clock; `work`:
     /// the frame's work before the driver (its looks at the sample player come after it).
     /// The frames stay valid until the next call. Without the content's sound, silence.
-    pub fn play(self: *SoundOut, stretch_ppm: u32, now: []const audio.sound.Id, requests: []const audio.sound.Id, driver: bool, restart: bool, lag: bool, held: u32, work: i32) []const i16 {
+    pub fn play(self: *SoundOut, stretch_ppm: i32, now: []const audio.sound.Id, requests: []const audio.sound.Id, driver: bool, restart: bool, lag: bool, held: u32, work: i32) []const i16 {
         const s = if (self.sound) |*s| s else return self.tick(stretch_ppm);
-        const ppm = @min(stretch_ppm, max_stretch_ppm);
+        const ppm = clampStretch(stretch_ppm);
         if (ppm != self.stretch_ppm) {
             s.output.stretch(ppm);
             self.stretch_ppm = ppm;
@@ -126,11 +132,11 @@ pub const SoundOut = struct {
     }
 
     /// The next tick's frames, interleaved stereo, `stretch_ppm` millionths longer than the tick's
-    /// time at the device's rate (network play's balancing; 0 otherwise). They stay valid until
-    /// the next call.
-    pub fn tick(self: *SoundOut, stretch_ppm: u32) []const i16 {
-        const ppm: u64 = @min(stretch_ppm, max_stretch_ppm);
-        self.rest += @as(u64, self.rate) * (1_000_000 + ppm) * tick_rate_denominator;
+    /// time at the device's rate (network play's balancing, a display's frame: pace.zig; 0
+    /// otherwise; negative: shorter). They stay valid until the next call.
+    pub fn tick(self: *SoundOut, stretch_ppm: i32) []const i16 {
+        const ppm: u64 = @intCast(1_000_000 + @as(i64, clampStretch(stretch_ppm)));
+        self.rest += @as(u64, self.rate) * ppm * tick_rate_denominator;
         const n: usize = @intCast(self.rest / unit);
         self.rest %= unit;
         const out = self.frames[0 .. channels * n];
@@ -175,7 +181,7 @@ test "a tick's frames add up to the device's rate, exactly, and the stretch leng
     try std.testing.expect(out.maxFrames() >= 805);
     var stretched: u64 = 0;
     for (0..1000) |_| {
-        const f = out.tick(max_stretch_ppm);
+        const f = out.tick(@intCast(max_stretch_ppm));
         try std.testing.expect(f.len / channels <= out.maxFrames());
         stretched += f.len / channels;
     }
