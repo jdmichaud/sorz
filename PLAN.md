@@ -1195,7 +1195,7 @@ machine in network play; CPUs in the free places and several local players a mac
     more and the ARC's game holding at most 4 times in a session of 6600 ticks.
   - Met 2026-12-22: both real games, the H700 joining from its list: the handshake chose 4 and
     6; at 4 with the processor at full speed (77) the ARC held 3 times (one of 5 frames, a Wi-Fi
-    hiccup), at 6 once (the join).
+    hiccup), at 6 once (the join). Then raised to 5: at 5, 3 and 2 frames held against 7 at 4.
 - [x] **77 — The processor at full speed while the game runs** — Depends: 75.
   - On the RG ARC the CPU's governor (`interactive`, 408 to 1800 MHz) keeps the clock low under
     the game's light load, and the frames that cost more miss the display: in network play, 16
