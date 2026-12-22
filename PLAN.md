@@ -1207,6 +1207,14 @@ machine in network play; CPUs in the free places and several local players a mac
     ends (by its exit, and killed); network play with the H700, at most 4 frames missed in 168 s.
   - Met 2026-12-22: performance while the game ran, interactive after its exit and after the
     script was killed; network play with the H700, 1 frame missed in 168 s.
+- [ ] **78 — NAME first on NETWORK PLAY, and only there** — Depends: 73.
+  - The user (2026-12-22): NAME is a network setting for all of it, not HOST A GAME's: it goes
+    above JOIN A GAME and HOST A GAME, and nowhere else. NETWORK PLAY reads NAME, a blank, JOIN A
+    GAME and its games, a blank, HOST A GAME and PLAYERS to JOIN IN PROGRESS, then the actions. A
+    client's menu loses its NAME line (JOIN, OBSERVE, OPTIONS, DISCONNECT). A client that has no
+    name yet (a page, `--join`) is still asked for one as it connects: it has no NETWORK PLAY.
+  - Gate: zig build test; on the handhelds, NETWORK PLAY shows NAME on top, and the H700 joins
+    the ARC's game from its list, its menu without NAME.
 
 ## Standing rule
 
