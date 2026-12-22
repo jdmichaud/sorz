@@ -17,6 +17,7 @@ const AgentBackend = @import("backend.zig").AgentBackend;
 const native = @import("native");
 
 const platform = sorz.platform;
+const protocol = sorz.net.protocol;
 
 /// A tick's time, as the agent host's clock counts it (rounded up).
 pub const frame_ns: u64 = sorz.sound_out.tick_ps / 1000 + 1;
@@ -140,6 +141,8 @@ pub fn process(
     var finished = false;
     var updates: u64 = 0;
     var due = last_progress;
+    var seconds: Seconds = .{};
+    var second_since: ?u64 = null;
     var place_at: ?u64 = null;
     var found_at: ?u64 = null;
     while (updates < frames) : (updates += 1) {
@@ -170,6 +173,10 @@ pub fn process(
             try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = shot.path, .data = bytes });
         };
         if (game.netplay) |n| if (n.inSession() and at >= sound_from) sound.add(backend.audio.pcm.items);
+        if (game.netplay) |n| if (n.meter.last) |l| if (n.meter.since_ns != second_since) {
+            second_since = n.meter.since_ns;
+            seconds.add(l);
+        };
         backend.audio.pcm.clearRetainingCapacity();
         const np = game.netplay orelse break;
         if (np.phase() == .ended or (np.phase() == .desynced and np.difference != null)) break;
@@ -198,9 +205,30 @@ pub fn process(
     try out.writeAll("{");
     try writeGame(out, if (options.role == .host) "host" else "guest", &game);
     try out.print(",\"sound_hash\":\"{x:0>16}\",\"sound_frames\":{d},\"sound_peak\":{d}", .{ sound.hash.final(), sound.values / 2, sound.peak });
+    if (realtime) try out.print(",\"seconds\":{d},\"wait_mean\":{d},\"wait_max\":{d},\"seconds_waiting_25\":{d},\"seconds_waiting_50\":{d},\"ticks_min\":{d}", .{ seconds.n, if (seconds.n == 0) 0 else seconds.wait_sum / seconds.n, seconds.wait_max, seconds.over_25, seconds.over_50, seconds.ticks_min });
     try out.print(",\"verdict\":\"{s}\"}}\n", .{if (ok) "ok" else "incomplete"});
     return ok;
 }
+
+/// The session's seconds as the stats show them (WAIT, TICKS): how many, the wait's mean and
+/// largest, the seconds that waited a quarter or half of their time, the fewest ticks.
+const Seconds = struct {
+    n: u32 = 0,
+    wait_sum: u32 = 0,
+    wait_max: u8 = 0,
+    over_25: u32 = 0,
+    over_50: u32 = 0,
+    ticks_min: u8 = 255,
+
+    fn add(s: *Seconds, l: protocol.Load) void {
+        s.n += 1;
+        s.wait_sum += l.wait;
+        s.wait_max = @max(s.wait_max, l.wait);
+        s.over_25 += @intFromBool(l.wait >= 25);
+        s.over_50 += @intFromBool(l.wait >= 50);
+        s.ticks_min = @min(s.ticks_min, l.ticks);
+    }
+};
 
 /// The sound's frames in a session: their hash, their number of values, their peak.
 const Sound = struct {
