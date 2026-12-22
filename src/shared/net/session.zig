@@ -9,7 +9,7 @@
 //!
 //! - **Handshake.** The guest connects when its player wants to join, and sends `hello`
 //!   (versions, data identity, the session it had). The host pings to measure the round trip,
-//!   picks the input delay D from it (2 to 6 ticks) and answers `welcome`; or, for the session it
+//!   picks the input delay D from it (4 to 6 ticks) and answers `welcome`; or, for the session it
 //!   still plays after a dropped connection, `welcome` with that session, and each peer resends
 //!   the pads the other lacks. Different versions or data: `reject`.
 //! - **The lobby.** Welcomed, each machine plays its own game. The host says what its game is
@@ -71,6 +71,10 @@ pub const keep = 128;
 pub const check_interval = 30;
 /// The pings of the handshake.
 pub const handshake_pings = 4;
+/// The shortest input delay that the handshake chooses. Its few pings cannot see a Wi-Fi link's
+/// jitter: over two handhelds' Wi-Fi, 3 ticks paused the game every 8 s or so, 4 every 30 s or
+/// more (PLAN item 76). A delay given goes from `protocol.min_delay`.
+pub const least_delay = 4;
 /// Pings while welcomed, which keep the round trip known and the connection alive.
 pub const ping_interval_ns: u64 = std.time.ns_per_s;
 /// A connection silent this long is dead: the driver closes it (and the guest reconnects).
@@ -1065,11 +1069,12 @@ pub const Session = struct {
         self.over(why);
     }
 
-    /// The input delay for a round trip: the one-way time in ticks, rounded up, plus one.
+    /// The input delay for a round trip: the one-way time in ticks, rounded up, plus one; 4 at
+    /// least (`least_delay`).
     pub fn delayFor(rtt_ns: u64) u8 {
         const one_way = rtt_ns / 2;
         const ticks = (one_way + tick_ns - 1) / tick_ns + 1;
-        return @intCast(std.math.clamp(ticks, protocol.min_delay, protocol.max_delay));
+        return @intCast(std.math.clamp(ticks, least_delay, protocol.max_delay));
     }
 
     // --- the stats ---------------------------------------------------------------------------
@@ -1745,23 +1750,25 @@ test "the handshake: the round trip picks the delay; welcomed, each plays its ow
     host.connectedAt(0);
     guest.connectedAt(0);
     try testing.expectEqual(Phase.handshake, guest.phase);
-    // The hello, then four pings answered after 40 ms each: 20 ms one way is 2 ticks rounded up,
-    // and D = 3.
+    // The hello, then four pings answered after 120 ms each: 60 ms one way is 4 ticks rounded
+    // up, and D = 5.
     try testing.expectEqual(Verdict.accepted, pump(&guest, &host, 0));
     var now: u64 = 0;
     for (0..handshake_pings) |_| {
         try testing.expectEqual(Phase.handshake, host.phase);
         _ = pump(&host, &guest, now);
-        now += 40 * std.time.ns_per_ms;
+        now += 120 * std.time.ns_per_ms;
         try testing.expectEqual(Verdict.accepted, pump(&guest, &host, now));
     }
     try testing.expectEqual(Phase.lobby, host.phase);
-    try testing.expectEqual(@as(u8, 3), host.delay);
+    try testing.expectEqual(@as(u8, 5), host.delay);
     _ = pump(&host, &guest, now);
     try testing.expectEqual(Phase.lobby, guest.phase);
     try testing.expectEqual(host.delay, guest.delay);
     try testing.expect(hasNote(&guest, .welcomed) and hasNote(&host, .welcomed));
-    try testing.expectEqual(@as(u8, 2), Session.delayFor(0));
+    // A short round trip: 4 at least.
+    try testing.expectEqual(@as(u8, 4), Session.delayFor(0));
+    try testing.expectEqual(@as(u8, 4), Session.delayFor(40 * std.time.ns_per_ms));
     try testing.expectEqual(@as(u8, 4), Session.delayFor(100 * std.time.ns_per_ms));
     try testing.expectEqual(@as(u8, 6), Session.delayFor(std.time.ns_per_s));
     // In the lobby no pads run, and pads sent are out of place.
