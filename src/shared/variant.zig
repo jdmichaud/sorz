@@ -52,8 +52,8 @@ pub const Start = struct {
 };
 
 /// The game menu's lines: the cartridge's, and network play's (DESIGN.md 9): the host's NETWORK
-/// PLAY, a client's NAME, JOIN and OBSERVE.
-pub const MenuLine = enum(u8) { one_player, two_players, options, network_play, name, join, observe, disconnect };
+/// PLAY, a client's JOIN and OBSERVE.
+pub const MenuLine = enum(u8) { one_player, two_players, options, network_play, join, observe, disconnect };
 
 /// What this machine is in network play: none, the host (or one that may host: the native game,
 /// the first page of a server), or a client.
@@ -148,14 +148,14 @@ pub fn extendedMenu(role: NetRole) []const MenuLine {
     return if (role == .host) &.{ .one_player, .two_players, .network_play, .options } else &.{ .one_player, .two_players, .options };
 }
 
-/// One player a machine: the host page's 1 PLAYER and NETWORK PLAY; a client's NAME, JOIN (the
-/// host's game, as its second player), OBSERVE (watching it), OPTIONS and DISCONNECT (shown on a
+/// One player a machine: the host page's 1 PLAYER and NETWORK PLAY; a client's JOIN (the host's
+/// game, as its second player), OBSERVE (watching it), OPTIONS and DISCONNECT (shown on a
 /// game that joined from NETWORK PLAY: the menu leaves it out elsewhere). Without a part yet
 /// (the page waiting for its role): 2 PLAYERS, which waits for one.
 pub fn networkMenu(role: NetRole) []const MenuLine {
     return switch (role) {
         .host => &.{ .one_player, .network_play, .options },
-        .client => &.{ .name, .join, .observe, .options, .disconnect },
+        .client => &.{ .join, .observe, .options, .disconnect },
         .none => &.{ .two_players, .options },
     };
 }
@@ -207,7 +207,7 @@ test "each variant: its graph, its menu, its options' lines, START and the setti
     const n = &Variant.network.config().policies;
     try testing.expectEqualSlices(MenuLine, &.{ .two_players, .options }, n.menuLines(.none));
     try testing.expectEqualSlices(MenuLine, &.{ .one_player, .network_play, .options }, n.menuLines(.host));
-    try testing.expectEqualSlices(MenuLine, &.{ .name, .join, .observe, .options, .disconnect }, n.menuLines(.client));
+    try testing.expectEqualSlices(MenuLine, &.{ .join, .observe, .options, .disconnect }, n.menuLines(.client));
     try testing.expect(!n.two_players_here and n.advanced_settings and n.start_opens_settings and !n.settings_key);
     try testing.expect(n.characterTaken(.axel, .axel));
     try testing.expect(takenByTheOther(.axel, .axel) and !takenByTheOther(.adam, .axel));

@@ -2,14 +2,15 @@
 //! screen's style (screen.zig): the host's network options, opened by its menu's NETWORK PLAY, and
 //! a client's name entry.
 //!
-//! - **The network options**: on a native game whose server is not running, JOIN A GAME first:
-//!   the games heard on the local network, up to three, each a line with its host's address and
-//!   its player's name, and JOIN, OBSERVE or why it can't be entered (the cursor passes a game
-//!   that can't). A, B, C or START on a game joins it: this machine becomes that host's client
-//!   (network_play.zig). With none, NO GAME FOUND. Then HOST A GAME: NAME (this machine's player's, which other machines' lists show:
-//!   A, B or C edits it a letter at a time, up and down turning the letter, left and right moving,
-//!   A, B, C or START keeping it, Escape or BACK leaving it as it was), PLAYERS (2 to 4: the
-//!   places of the game, one player a machine, the host's player 1; DESIGN.md 10.7, E4), PORT (the native host's, which it listens at once its
+//! - **The network options**: NAME first, for all of network play (this machine's player's, which
+//!   other machines' lists show: A, B or C edits it a letter at a time, up and down turning the
+//!   letter, left and right moving, A, B, C or START keeping it, Escape or BACK leaving it as it
+//!   was). Then, on a native game whose server is not running, JOIN A GAME: the games heard on the
+//!   local network, up to three, each a line with its host's name (or address), and JOIN, OBSERVE
+//!   or why it can't be entered (the cursor passes a game that can't). A, B, C or START on a game
+//!   joins it: this machine becomes that host's client (network_play.zig). With none, NO GAME
+//!   FOUND. Then HOST A GAME: PLAYERS (2 to 4: the places of the game, one player a machine, the
+//!   host's player 1; DESIGN.md 10.7, E4), PORT (the native host's, which it listens at once its
 //!   server starts: fixed from then on; none on a page), OBSERVERS (whether the session takes
 //!   them), SAME CHARACTER (whether two players may choose one character: always with 4 players,
 //!   who cannot all differ),
@@ -146,7 +147,7 @@ pub const NetOptions = struct {
     /// The players of this machine, whose keys work the screen.
     players: usize = 1,
 
-    pub const Row = enum(u8) { found_0, found_1, found_2, name, players, port, observers, same_character, join_in_progress, server, game, exit };
+    pub const Row = enum(u8) { name, found_0, found_1, found_2, players, port, observers, same_character, join_in_progress, server, game, exit };
     pub const Action = enum { start_server, stop_server, start_game, return_to_game, join, rename };
 
     /// A game's address: an IPv4 address and a port.
@@ -421,10 +422,11 @@ pub const NetOptions = struct {
         for (std.enums.values(Row)) |x| {
             if (x == .port and self.port == null) continue;
             if (foundIndex(x) != null and !join) continue;
-            // JOIN A GAME's heading above the games heard (three rows, whether there are or
-            // not), a blank and HOST A GAME's above PLAYERS.
-            if (join and x == .found_0) row += 1;
-            if (join and x == .name) row += 2;
+            // With JOIN A GAME: a blank after NAME and its heading above the games heard (three
+            // rows, whether there are or not), a blank and HOST A GAME's above PLAYERS. Without
+            // (the server running), the lines one under the other, room for the lobby below.
+            if (join and x == .found_0) row += 2;
+            if (join and x == .players) row += 2;
             if (x == .server) row += 1;
             if (x == r) return row;
             row += 1;
@@ -445,7 +447,7 @@ pub const NetOptions = struct {
         const join = self.joinShown();
         if (join) {
             try p.text(label_col, self.rowOf(.found_0) - 1, "JOIN A GAME", .bright);
-            try p.text(label_col, self.rowOf(.name) - 1, "HOST A GAME", .bright);
+            try p.text(label_col, self.rowOf(.players) - 1, "HOST A GAME", .bright);
             if (self.found_count == 0) try p.text(label_col, self.rowOf(.found_0), "NO GAME FOUND", .plain);
             for (self.found[0..self.found_count], 0..) |*f, i| {
                 const r = foundRow(i);
@@ -680,13 +682,14 @@ test "the network options' PORT: edited a digit at a time, kept or left; fixed, 
     try testing.expectEqual(NetOptions.Row.players, fixed.row);
 }
 
-test "JOIN A GAME: above HOST A GAME, the cursor on PORT as without it; gone while serving" {
+test "JOIN A GAME: under NAME, above HOST A GAME, the cursor on PORT as without it; gone while serving" {
     const s: Settings = .{};
     var o = (NetOptions{ .port = 8000, .joins = true }).open();
     try testing.expectEqual(NetOptions.Row.port, o.row);
-    try testing.expectEqual(@as(usize, 6), o.rowOf(.found_0));
-    try testing.expectEqual(@as(usize, 11), o.rowOf(.name));
-    try testing.expectEqual(@as(usize, 12), o.rowOf(.players));
+    try testing.expectEqual(@as(usize, 5), o.rowOf(.name));
+    try testing.expectEqual(@as(usize, 8), o.rowOf(.found_0));
+    try testing.expectEqual(@as(usize, 13), o.rowOf(.players));
+    try testing.expectEqual(@as(usize, 21), o.rowOf(.exit));
     // No game: up from PORT, PLAYERS, NAME, then round to EXIT; START on a value is START GAME.
     for (0..3) |_| _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.exit, o.row);
@@ -704,7 +707,7 @@ test "JOIN A GAME: above HOST A GAME, the cursor on PORT as without it; gone whi
     o.row = .server;
     o.served(false, true, null);
     try testing.expectEqual(NetOptions.Row.server, o.row);
-    try testing.expectEqual(@as(usize, 12), o.rowOf(.players));
+    try testing.expectEqual(@as(usize, 13), o.rowOf(.players));
     // A machine that cannot join (a page) has no such part: NAME first.
     const page = (NetOptions{}).open();
     try testing.expectEqual(NetOptions.Row.observers, page.row);
@@ -745,13 +748,16 @@ test "the games heard: listed in their order, the cursor kept on its game, one t
         }
     };
     var o = (NetOptions{ .port = 8000, .joins = true }).open();
-    // Up from PORT: PLAYERS, NAME, then the games from the last (one that cannot be entered
-    // passed).
+    // Up from PORT: PLAYERS, then the games from the last (one that cannot be entered passed),
+    // then NAME.
     o.setFound(&.{ game.of(10, .join), game.of(11, .other_version), game.of(12, .observe) });
-    for (0..3) |_| _ = o.handle(&s, key(.up));
+    for (0..2) |_| _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.found_2, o.row);
     _ = o.handle(&s, key(.up));
     try testing.expectEqual(NetOptions.Row.found_0, o.row);
+    _ = o.handle(&s, key(.up));
+    try testing.expectEqual(NetOptions.Row.name, o.row);
+    o.row = .found_0;
     // A game comes before it, another goes: the cursor stays on its game.
     o.setFound(&.{ game.of(9, .join), game.of(10, .join), game.of(12, .observe) });
     try testing.expectEqual(NetOptions.Row.found_1, o.row);
@@ -759,7 +765,7 @@ test "the games heard: listed in their order, the cursor kept on its game, one t
     o.setFound(&.{ game.of(9, .join), game.of(12, .observe) });
     try testing.expectEqual(NetOptions.Row.found_1, o.row);
     o.setFound(&.{game.of(9, .join)});
-    try testing.expectEqual(NetOptions.Row.name, o.row);
+    try testing.expectEqual(NetOptions.Row.players, o.row);
     // A game chosen: joined at its address.
     o.setFound(&.{ game.of(9, .join), game.of(13, .full) });
     o.row = .found_0;
@@ -769,7 +775,7 @@ test "the games heard: listed in their order, the cursor kept on its game, one t
     // At most three; the rows the same whether there are games or not.
     o.setFound(&.{ game.of(1, .join), game.of(2, .join), game.of(3, .join), game.of(4, .join) });
     try testing.expectEqual(@as(u8, 3), o.found_count);
-    try testing.expectEqual(@as(usize, 12), o.rowOf(.players));
+    try testing.expectEqual(@as(usize, 13), o.rowOf(.players));
     // A game's line: its host's name; without one, its address, which ends two columns before
     // what this machine can do there.
     var buf: [24]u8 = undefined;

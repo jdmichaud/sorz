@@ -1,6 +1,6 @@
 //! The game menu, after the title: the cartridge's 1 PLAYER, 2 PLAYERS, OPTIONS, or the lines of
 //! another variant for this machine's part in network play (variant.zig, DESIGN.md 9: the host's
-//! NETWORK PLAY; a client's NAME, JOIN and OBSERVE), one under the other from the cartridge's
+//! NETWORK PLAY; a client's JOIN and OBSERVE), one under the other from the cartridge's
 //! first line, the port's lines written in the font. It fades in; the arrow (the font's `->`)
 //! blinks left of the chosen line, up and down move it ("menu move") from the fade's start; once
 //! the fade is done, A, B, C or START chooses ("menu choose"), and after a tick the menu fades
@@ -18,8 +18,9 @@
 //!
 //! NETWORK PLAY fades out and asks this machine for its network options (an overlay, game.zig): if
 //! they opened the session, the menu leaves for the character select, the host's player alone;
-//! else it fades in again. NAME asks for the name entry (a client without a name is asked at
-//! once); OBSERVE asks to watch the host's game, which this machine then loads in its place.
+//! else it fades in again. A client without a name (a page, `--join`: no NETWORK PLAY, where the
+//! name is) is asked for one at once; OBSERVE asks to watch the host's game, which this machine
+//! then loads in its place.
 const std = @import("std");
 const flow = @import("../flow.zig");
 const scene = @import("../scene.zig");
@@ -70,9 +71,8 @@ pub const Menu = struct {
     hidden: bool = false,
     /// The arrow as the picture shows it at this tick: the tick before's (null: hidden).
     shown_arrow: ?Line = null,
-    /// The lines dimmed (a bit each, by their place), and the name shown on NAME.
+    /// The lines dimmed (a bit each, by their place).
     dimmed: u8 = 0,
-    name: [3]u8 = .{ ' ', ' ', ' ' },
     /// The player moved the arrow (a client's arrow, until then, goes back to JOIN as it lights).
     moved: bool = false,
     /// The CPUs 2 PLAYERS plays with (the variant's `cpu_player`): none, one (1 PLAYER - 1 CPU),
@@ -163,7 +163,6 @@ pub const Menu = struct {
                 self.choice = self.lines[0];
                 self.previous = self.lines[0];
                 self.all_lines = turn.second_pad;
-                self.name = turn.net.name;
                 // The CPUs as the last game had them, and one at least without a second pad; its
                 // players (three, four) without a CPU, while the machine has them (`dim`).
                 self.cpus = if (!turn.policies.cpu_player) 0 else if (turn.setup.cpu[0]) 2 else if (turn.setup.cpu[1] or !turn.second_pad) 1 else 0;
@@ -200,12 +199,10 @@ pub const Menu = struct {
             },
             .choosing => {
                 self.dim(turn);
-                self.name = turn.net.name;
                 const p = turn.pressed.pad1;
                 if ((p.a or p.b or p.c or p.start) and self.available(self.choice)) {
                     turn.play(a.choose);
                     switch (self.choice) {
-                        .name => turn.net_request = .name,
                         .disconnect => turn.net_request = .disconnect,
                         .observe => {
                             turn.net_request = .observe;
@@ -269,7 +266,7 @@ pub const Menu = struct {
                     turn.net_request = .network_options;
                     self.phase = .network;
                 },
-                .name, .observe, .disconnect => unreachable,
+                .observe, .disconnect => unreachable,
                 .options => {
                     const p2 = turn.pads.pad2;
                     const code: input.Pad = .{ .a = true, .b = true, .c = true, .right = true };
@@ -384,17 +381,15 @@ pub const Menu = struct {
                 if (prev == null or turned) try v.board(.a).drawMap(m, c.x, c.y);
                 continue;
             };
-            // The port's lines, in the font: again when their dimming or the name changed.
-            if (!turned) if (prev) |p| if (p.dimmed == self.dimmed and std.mem.eql(u8, &p.name, &self.name)) continue;
+            // The port's lines, in the font: again when their dimming changed.
+            if (!turned) if (prev) |p| if (p.dimmed == self.dimmed) continue;
             const look: render.Look = .{ .palette = if (self.available(l)) 0 else 1 };
-            var buf: [16]u8 = undefined;
             const text: []const u8 = switch (l) {
                 .two_players => if (self.cpus == 0) more_texts[self.players - 3] else cpu_texts[self.cpus - 1],
                 .network_play => "NETWORK PLAY",
                 .join => "JOIN",
                 .observe => "OBSERVE",
                 .disconnect => "DISCONNECT",
-                .name => std.fmt.bufPrint(&buf, "NAME  {s}", .{&self.name}) catch unreachable,
                 else => unreachable,
             };
             try v.write(.a, a.text, c.x, c.y, text, look);
@@ -520,7 +515,7 @@ test "a client's arrow: on JOIN, off it while it is dimmed, back as it lights un
         }
     }.f;
     tick(&m, &setup, false, .{});
-    try std.testing.expectEqualSlices(Line, &.{ .name, .join, .observe, .options }, m.slice());
+    try std.testing.expectEqualSlices(Line, &.{ .join, .observe, .options }, m.slice());
     try std.testing.expectEqual(Line.options, m.choice);
     tick(&m, &setup, true, .{});
     try std.testing.expectEqual(Line.join, m.choice);

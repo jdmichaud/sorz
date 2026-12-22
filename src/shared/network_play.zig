@@ -1049,7 +1049,6 @@ pub fn facts(g: *const Game) scene.Net {
         .observe_wait = g.net.client == .watch_asked,
         .can_leave = g.home != null,
         .named = g.settings.named(),
-        .name = g.settings.name,
     };
     if (np.role == .guest) {
         n.intent = .none;

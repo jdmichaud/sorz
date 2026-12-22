@@ -121,7 +121,6 @@ pub const Net = struct {
     /// A client that joined from NETWORK PLAY: its menu's DISCONNECT makes it its own again.
     can_leave: bool = false,
     named: bool = true,
-    name: [3]u8 = .{ ' ', ' ', ' ' },
     /// A client: the player it would join the host's game as (from 0: player 2 is 1), which its
     /// own select names.
     seat: u2 = 1,

@@ -523,7 +523,7 @@ fn page(f: *Flow, r: *Run) !void {
 
 fn guestOptions(f: *Flow, r: *Run) !void {
     try toMenu(f, r);
-    try f.check(std.mem.eql(sorz.variant.MenuLine, lines(r), &.{ .name, .join, .observe, .options }), "a client's menu: NAME, JOIN, OBSERVE, OPTIONS");
+    try f.check(std.mem.eql(sorz.variant.MenuLine, lines(r), &.{ .join, .observe, .options }), "a client's menu: JOIN, OBSERVE, OPTIONS");
     while (r.menu().?.choice != .options) try r.press(.down);
     try r.press(.enter);
     try f.until(r, inOptions, 400, "OPTIONS");

@@ -6,7 +6,7 @@
 //!
 //!   sorz-netplay-check ROM [--pictures DIR] [FLOW...]
 //!
-//! - own_menus: each machine at its own menu; the client's name entry first, its menu NAME, JOIN,
+//! - own_menus: each machine at its own menu; the client's name entry first, its menu JOIN,
 //!   OBSERVE and OPTIONS, JOIN and OBSERVE dimmed until the host's NETWORK PLAY opens its session
 //!   (its network options' START, the host at its select alone); the host lists the client; the
 //!   client's OPTIONS (its own lines alone) and ADVANCED SETTINGS (one player's), the host not
@@ -500,7 +500,7 @@ fn clientJoins(f: *Flow, r: *Room, c: *Machine) !void {
                 .menu => |*x| x,
                 else => return false,
             };
-            return m.np().welcomed() and m.np().hostStatus().place and menu.dimmed & 2 == 0;
+            return m.np().welcomed() and m.np().hostStatus().place and menu.dimmed & 1 == 0;
         }
     }.can, 300, "the client's JOIN can be chosen");
     while (menuChoice(c) != .join) try r.press(c, .down);
@@ -513,7 +513,7 @@ fn joinLit(m: *Machine) bool {
         .menu => |*x| x,
         else => return false,
     };
-    return m.np().welcomed() and m.np().hostStatus().place and menu.dimmed & 2 == 0;
+    return m.np().welcomed() and m.np().hostStatus().place and menu.dimmed & 1 == 0;
 }
 
 /// The host's network options opened from its menu.
@@ -551,7 +551,7 @@ fn server(f: *Flow, r: *Room) !void {
     try f.check(host.np().open and lobby(host) != null and lobby(host).?.serving and lobby(host).?.row == .game, "the server started, the host's lobby stays, on START GAME");
     try toMenu(f, r, client);
     try f.until(r, client, joinLit, 300, "the client's JOIN lit");
-    try f.check(client.game.state.scenes.base.menu.dimmed == 0b0100, "OBSERVE dimmed: the host has no game to watch");
+    try f.check(client.game.state.scenes.base.menu.dimmed == 0b0010, "OBSERVE dimmed: the host has no game to watch");
     try f.until(r, host, struct {
         fn listed(m: *Machine) bool {
             const l = lobby(m) orelse return false;
@@ -616,7 +616,7 @@ fn server(f: *Flow, r: *Room) !void {
     try f.check(host.np().peers.items.len == 0 and !host.np().open and lobby(host) != null and !lobby(host).?.serving and lobby(host).?.client_count == 0, "the host let its client go, its screen still there");
     try f.check(!host.np().listening, "the host's port closed");
     try r.step(150);
-    try f.check(!client.np().welcomed() and client.game.state.scenes.base.menu.dimmed & 0b0110 == 0b0110, "the client finds no host: JOIN and OBSERVE dimmed");
+    try f.check(!client.np().welcomed() and client.game.state.scenes.base.menu.dimmed & 0b0011 == 0b0011, "the client finds no host: JOIN and OBSERVE dimmed");
     // START GAME: the server again, the host at its select; the client back in joins it there.
     try pressOption(r, host, .game, .z);
     try f.until(r, host, inSelect, 600, "the host's select");
@@ -717,9 +717,9 @@ fn ownMenus(f: *Flow, r: *Room) !void {
     try r.press(client, .enter);
     try f.check(std.mem.eql(u8, &client.game.settings.name, "BAA") and client.game.overlays.find(.name_entry) == null, "the name kept");
     try toMenu(f, r, client);
-    try f.check(std.mem.eql(sorz.variant.MenuLine, lines(client), &.{ .name, .join, .observe, .options }), "the client's menu: NAME, JOIN, OBSERVE, OPTIONS");
+    try f.check(std.mem.eql(sorz.variant.MenuLine, lines(client), &.{ .join, .observe, .options }), "the client's menu: JOIN, OBSERVE, OPTIONS");
     try r.step(30);
-    try f.check(client.game.state.scenes.base.menu.dimmed == 0b0110, "JOIN and OBSERVE dimmed: no session yet");
+    try f.check(client.game.state.scenes.base.menu.dimmed == 0b0011, "JOIN and OBSERVE dimmed: no session yet");
     // The host's NETWORK PLAY: the client's JOIN and OBSERVE lit; the host lists it.
     try hostNetworkPlay(f, r, host);
     try r.step(30);
@@ -860,7 +860,7 @@ fn inRound(f: *Flow, r: *Room) !void {
     const watcher = try r.addNamed(.guest, "OBS".*);
     try toMenu(f, r, watcher);
     try r.step(10);
-    try f.check(watcher.game.state.scenes.base.menu.dimmed == 0b0010, "no place: JOIN dimmed, OBSERVE lit");
+    try f.check(watcher.game.state.scenes.base.menu.dimmed == 0b0001, "no place: JOIN dimmed, OBSERVE lit");
     while (menuChoice(watcher) != .observe) try r.press(watcher, .down);
     try r.press(watcher, .z);
     try f.until(r, watcher, observing, 600, "the second client watches");
@@ -910,7 +910,7 @@ fn inRound(f: *Flow, r: *Room) !void {
     r.remove(host);
     try f.until(r, next, choosing, 900, "the client back at its menu");
     try f.check(!next.inSession() and next.notice() == .player_1_left, "the client is told player 1 left");
-    try f.check(next.game.state.start.variant == .network and std.mem.eql(sorz.variant.MenuLine, lines(next), &.{ .name, .join, .observe, .options }), "the client's own menu again: NAME, JOIN, OBSERVE, OPTIONS");
+    try f.check(next.game.state.start.variant == .network and std.mem.eql(sorz.variant.MenuLine, lines(next), &.{ .join, .observe, .options }), "the client's own menu again: JOIN, OBSERVE, OPTIONS");
     try r.step(@intCast(sorz.overlay.notice_ns / frame_ns + 30));
     try f.check(next.notice() == null, "the notice gone after a while");
 }
@@ -1079,7 +1079,7 @@ fn observerWatches(f: *Flow, r: *Room) !*Machine {
                 .menu => |*x| x,
                 else => return false,
             };
-            return menu.dimmed & 0b0100 == 0;
+            return menu.dimmed & 0b0010 == 0;
         }
     }.lit, 300, "OBSERVE lit");
     while (menuChoice(watcher) != .observe) try r.press(watcher, .down);
@@ -1337,7 +1337,7 @@ fn localTwo(f: *Flow, r: *Room) !void {
     try f.check(selectOf(host).?.players == .two and host.game.net.local_two, "a local game of two");
     try toMenu(f, r, client);
     try r.step(30);
-    try f.check(client.game.state.scenes.base.menu.dimmed & 0b0110 == 0b0010, "the client's JOIN dimmed, OBSERVE lit");
+    try f.check(client.game.state.scenes.base.menu.dimmed & 0b0011 == 0b0001, "the client's JOIN dimmed, OBSERVE lit");
     // Player 2's pad moves its cursor (its right: D, the second player's key).
     const before = selectOf(host).?.cursors[1].place;
     for (0..4) |_| {
@@ -1815,7 +1815,7 @@ fn selectMany(f: *Flow, r: *Room, n: usize) !void {
         const watcher = try r.addNamed(.guest, "OBS".*);
         try toMenu(f, r, watcher);
         try r.step(10);
-        try f.check(watcher.game.state.scenes.base.menu.dimmed == 0b0010, "every place taken: JOIN dimmed, OBSERVE lit");
+        try f.check(watcher.game.state.scenes.base.menu.dimmed == 0b0001, "every place taken: JOIN dimmed, OBSERVE lit");
         while (menuChoice(watcher) != .observe) try r.press(watcher, .down);
         try r.press(watcher, .z);
         try f.until(r, watcher, observing, 600, "the fifth machine watches");
