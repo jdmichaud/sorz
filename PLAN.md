@@ -1158,6 +1158,22 @@ machine in network play; CPUs in the free places and several local players a mac
     it). The agent's pictures: no game (the three lines), a named game listed (`CSZ   JOIN`),
     NAME edited, the host's lobby with NAME. Build 1a84f10 on the H700 and the RG ARC. The user
     has not tried it on them yet. Then, the user: with no game, just NO GAME FOUND.
+- [x] **74 — Two handhelds over Wi-Fi play at full speed** — Depends: 73.
+  - The user's ARC hosted, the H700 joined: the game was very slow, the stats' WAIT at 50% and
+    sometimes 100%. Each small message waited for the last one's acknowledgement (Nagle's
+    algorithm), which the other machine holds up to 40 ms: the pads came in bursts. The native
+    game sets TCP_NODELAY on its connections, as browsers do (not on Windows yet: std.Io's
+    Windows sockets are driver handles, and no Windows machine is here to try).
+  - The agent at the game's speed (`--realtime`) prints the stats' WAIT and TICKS over a
+    session, to measure it without a person.
+  - Gate: the agents on the two handhelds over Wi-Fi, 5400 session ticks, WAIT near 0 and 60
+    ticks a second; zig build test; zig build netplay-check.
+  - [x] Checked 2026-12-22: before, 140 s for 5400 ticks, WAIT 32% and 36% on average, up to 67%,
+    seconds of 20 ticks; after, 89 s, WAIT at most 1%, 60 ticks every second. The input delay
+    stays as the handshake chooses it (6 ticks over this Wi-Fi): 3 and 4 were tried, and waited
+    a little (up to 8% of a second). The user's solo stutter on the ARC was not seen: launched
+    by EmulationStation with the user's settings, round 1 played by injected presses of its
+    gamepad, 60 page flips every second for 68 s. The user has not tried the build yet.
 
 ## Standing rule
 
